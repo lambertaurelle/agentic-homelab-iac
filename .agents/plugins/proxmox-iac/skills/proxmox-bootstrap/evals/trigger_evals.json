@@ -21,7 +21,7 @@
     },
     {
       "quadrant": "Q1_direct",
-      "query": "Provision AdGuard, Cloudflared and Uptime Kuma core baseline.",
+      "query": "Provision AdGuard, Cloudflared and Offsite Backup core baseline.",
       "expect": "trigger",
       "split": "val"
     },

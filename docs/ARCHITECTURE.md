@@ -24,7 +24,7 @@ graph TB
             CT501["CT 501: AdGuard Home (Primary DNS / DHCP)"]
             CT510["CT 510: Cloudflare Tunnel (Primary Ingress)"]
             CT520["CT 520: Tailscale Subnet Router & SSH Bastion (VPN)"]
-            CT601["CT 601: Uptime Kuma (Observability & Alerts)"]
+            SRE["daily-sre-check.sh (Zero-Token SRE & Discord Alerts)"]
             CT602["CT 602: Offsite Cloud Backup (Restic/Rclone Differential Engine)"]
         end
 
@@ -63,9 +63,10 @@ graph TB
 ## 🔄 Topology Flexibility & Node Decoupling
 
 The OpenTofu architecture is fully decoupled from physical hostnames and node counts via declarative variables (`tofu/variables.tf`):
-- **`utility_node_name`** (Default: `node-1` or `pve`): Hosts cluster lead services, DNS master, ingress primary, monitoring, and management workspaces.
-- **`compute_node_name`** (Default: `node-2` or `pve`): Hosts compute-heavy services, media transcoding, and developer workstations.
-- **`app_node_name`** (Default: `node-2` or `pve`): Hosts standalone application containers.
+- **`utility_node_name`** (Default: `node-1` or `pve`): Hosts cluster lead services, DNS master, ingress primary, offsite backups, and management workspaces.
+- **`compute_node_name`** (Default: `node-2` or `pve`): Hosts compute-heavy services, media transcoding, and application stacks.
+- **`edge_node_name` / `edge_node_address`** (Optional, default: `""`): Dedicated 3rd node (`node-3`) for edge/AI compute workloads (e.g. OpenVINO iGPU/NPU vision, dedicated databases), enabled conditionally in `tofu/providers.tf` and all core scripts when `NODE3_IP` is set.
+- **`app_node_name`** (Default: `node-2` or `pve`): Default target node for standalone application containers (kept stable during 3-node expansion to avoid moving existing containers).
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -73,10 +74,10 @@ The OpenTofu architecture is fully decoupled from physical hostnames and node co
 ├───────────────────────┬────────────────────────┬───────────────────────┤
 │   Single-Node Setup   │   Dual-Node Setup      │   Three-Node Scale    │
 ├───────────────────────┼────────────────────────┼───────────────────────┤
-│ utility_node = "pve"  │ utility_node = node-1  │ utility_node = pve-01 │
-│ compute_node = "pve"  │ compute_node = node-2  │ compute_node = pve-02 │
-│ app_node     = "pve"  │ app_node     = node-2  │ app_node     = pve-03 │
-│ (All CTs on 1 host)   │ (Utility + Compute)    │ (Dedicated App Node)  │
+│ utility_node = "pve"  │ utility_node = node-1  │ utility_node = node-1 │
+│ compute_node = "pve"  │ compute_node = node-2  │ compute_node = node-2 │
+│ edge_node    = ""     │ edge_node    = ""      │ edge_node    = node-3 │
+│ (All CTs on 1 host)   │ (Utility + Compute)    │ (Quorum 3/3 + Edge AI)│
 └───────────────────────┴────────────────────────┴───────────────────────┘
 ```
 
@@ -112,15 +113,15 @@ Workloads onboarded via `@workload-architect` and `scripts/scaffold-app.sh` map 
 During host reboot or recovery, LXC containers start in strict dependency order:
 1. **Order 1 (Delay: 0s)**: Core network & DNS resolver (`CT 501`, `CT 502`).
 2. **Order 2 (Delay: 5s)**: External ingress & VPN layer (`CT 510`, `CT 511`, `CT 520`).
-3. **Order 3 (Delay: 10s)**: Application workloads & monitoring (`CT 601`, app containers).
-4. **Host Default**: Management Workspace (`CT 900`) & Developer Workstation (`CT 901`).
+3. **Order 3 (Delay: 10s)**: Application workloads (app containers).
+4. **Host Default**: Management Workspace (`CT 900`).
 
 ### 4. Morning SRE Proactive Agent & Event-Driven Observability
 - **Engine (`scripts/daily-sre-check.sh`)**: Runs daily at 06:00 AM inside Management Workspace (`mgmt-devops`, CT 900).
 - **Zero-Token Routine Probing**: Executes 9 deterministic local bash probes across the cluster (Quorum status, Disk/RAM utilization, VZDump backup completion at 03:00, Offsite pCloud backup completion at 03:45, systemd upgrade logs, Docker crashloop detection, AdGuard DNS resolution, OpenTofu state drift detection, and code-documentation synchronization).
 - **Green Heartbeat (100% RAS)**: If all probes report healthy, dispatches a rich green Discord embed (`✅ Homelab Morning SRE Check — 100% RAS`) consuming 0 LLM tokens.
-- **Autonomous Incident Remediation Loop**: If any anomaly is detected, automatically triggers `agy --mode plan --model gemini-4-argon-high` (or `${ANTIGRAVITY_MODEL}`) to spawn a dedicated, isolated Antigravity incident conversation with a complete remediation plan and notifies the operator via a red Discord alert containing the incident ID.
-- Replaces legacy Uptime Kuma polling (CT 601) with lightweight, event-driven deterministic observability.
+- **Autonomous Incident Remediation Loop**: If any anomaly is detected, automatically triggers `agy --mode plan --model gemini-pro-orchestrator-neon` (or `${ANTIGRAVITY_MODEL}`) to spawn a dedicated, isolated Antigravity incident conversation that publishes a commentable `implementation_plan.md` UI artifact (via Gate 1 `exit_plan_mode` publication-only handoff) and notifies the operator via a red Discord alert containing the incident ID.
+- Provides lightweight, event-driven deterministic observability with zero idle polling overhead.
 
 
 ---

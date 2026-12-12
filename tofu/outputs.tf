@@ -59,24 +59,14 @@ output "adguard_secondary_ip_addresses" {
   value       = proxmox_virtual_environment_container.adguard_secondary.initialization[0].ip_config[0].ipv4[0].address
 }
 
-output "monitoring_container_id" {
-  description = "The CTID of the Monitoring (Uptime Kuma) container"
-  value       = proxmox_virtual_environment_container.monitoring.vm_id
-}
-
-output "monitoring_node" {
-  description = "Proxmox node running Monitoring"
-  value       = proxmox_virtual_environment_container.monitoring.node_name
-}
-
-output "monitoring_ip_addresses" {
-  description = "Assigned IP addresses of the Monitoring container"
-  value       = proxmox_virtual_environment_container.monitoring.initialization[0].ip_config[0].ipv4[0].address
-}
-
 output "app_node_name" {
   description = "Default Proxmox node for declarative production workload containers"
   value       = var.app_node_name
+}
+
+output "edge_node_name" {
+  description = "Optional Proxmox node for edge/AI compute workloads (empty in 2-node deployments)"
+  value       = var.edge_node_name
 }
 
 output "offsite_backup_container_id" {

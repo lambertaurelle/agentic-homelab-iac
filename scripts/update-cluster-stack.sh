@@ -15,11 +15,17 @@
 # ==============================================================================
 set -euo pipefail
 
+# Ensure sbin directories are in PATH even when invoked from minimal cron environments
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
 # Dynamic configuration sourcing
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-if [ -f "${REPO_ROOT}/homelab-secrets.env" ]; then
+if [ -f "${REPO_ROOT}/secrets.env" ]; then
+    # shellcheck disable=SC1091
+    . "${REPO_ROOT}/secrets.env"
+elif [ -f "${REPO_ROOT}/homelab-secrets.env" ]; then
     # shellcheck disable=SC1091
     . "${REPO_ROOT}/homelab-secrets.env"
 fi
@@ -28,6 +34,8 @@ fi
 LOG_FILE="/var/log/homelab-updates.log"
 NODE1_HOST="${NODE1_IP:-10.0.0.10}"
 NODE2_HOST="${NODE2_IP:-10.0.0.20}"
+NODE3_HOST="${NODE3_IP:-}"
+EDGE_NODE_NAME="${EDGE_NODE_NAME:-node-3}"
 
 DRY_RUN=false
 TARGET_NODE="all"
@@ -48,7 +56,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Options:"
             echo "  --dry-run, --check, -n   Simulate updates and check status without applying changes"
-            echo "  --node <node-1|node-2|local|all>  Target specific node (default: all)"
+            echo "  --node <node-1|node-2|node-3|local|all>  Target specific node (default: all)"
             echo "  -h, --help               Show this help message"
             exit 0
             ;;
@@ -89,11 +97,10 @@ mkdir -p "$(dirname "${LOG_FILE}")"
 touch "${LOG_FILE}" 2>/dev/null || true
 
 # Detect if stdout already points to LOG_FILE (e.g. cron >> /var/log/homelab-updates.log)
+# Note: Use bash -ef directly; command substitution $(stat ... /proc/self/fd/1) redirects fd 1 to a pipe.
 STDOUT_IS_LOG=false
-if [ -e /proc/self/fd/1 ] && [ -e "${LOG_FILE}" ]; then
-    if [ "$(stat -Lc '%d:%i' /proc/self/fd/1 2>/dev/null || echo a)" = "$(stat -Lc '%d:%i' "${LOG_FILE}" 2>/dev/null || echo b)" ]; then
-        STDOUT_IS_LOG=true
-    fi
+if [ -e /proc/self/fd/1 ] && [ -e "${LOG_FILE}" ] && [ /proc/self/fd/1 -ef "${LOG_FILE}" ]; then
+    STDOUT_IS_LOG=true
 fi
 
 # Logging helper
@@ -131,7 +138,7 @@ run_in_ct() {
     local node_ip="$1"
     local ct_id="$2"
     local cmd="$3"
-    run_on_node "${node_ip}" "pct exec ${ct_id} -- bash -c '${cmd//\'/\'\\\'\'}'"
+    run_on_node "${node_ip}" "pct exec ${ct_id} -- bash -c 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH; ${cmd//\'/\'\\\'\'}'"
 }
 
 # Container status helper
@@ -171,6 +178,7 @@ fi
 
 PROCESS_NODE1=false
 PROCESS_NODE2=false
+PROCESS_NODE3=false
 
 case "$TARGET_NODE" in
     node-1|1)
@@ -179,8 +187,17 @@ case "$TARGET_NODE" in
     node-2|2)
         PROCESS_NODE2=true
         ;;
+    node-3|3|edge|"${EDGE_NODE_NAME}")
+        if [ -z "${NODE3_HOST}" ]; then
+            log "[-] Error: NODE3_IP is not configured. Cannot target node-3."
+            exit 1
+        fi
+        PROCESS_NODE3=true
+        ;;
     local)
-        if ip addr show 2>/dev/null | grep -q "${NODE2_HOST}"; then
+        if [ -n "${NODE3_HOST}" ] && ip addr show 2>/dev/null | grep -q "${NODE3_HOST}"; then
+            PROCESS_NODE3=true
+        elif ip addr show 2>/dev/null | grep -q "${NODE2_HOST}"; then
             PROCESS_NODE2=true
         else
             PROCESS_NODE1=true
@@ -189,6 +206,9 @@ case "$TARGET_NODE" in
     all|*)
         PROCESS_NODE1=true
         PROCESS_NODE2=true
+        if [ -n "${NODE3_HOST}" ]; then
+            PROCESS_NODE3=true
+        fi
         ;;
 esac
 
@@ -219,14 +239,19 @@ update_pve_host() {
         return 0
     fi
 
+    local apt_net_opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+    if ! run_on_node "${node_ip}" "ip -6 route show default 2>/dev/null | grep -q ." >/dev/null 2>&1; then
+        apt_net_opts="${apt_net_opts} -o Acquire::ForceIPv4=true"
+    fi
+
     if [ "$DRY_RUN" = true ]; then
         log "[DRY-RUN] Node '${node_name}': Checking available Debian/PVE package updates..."
         local upgradable_list
-        upgradable_list=$(run_on_node "${node_ip}" "apt-get update -q >/dev/null 2>&1 && apt-get -s dist-upgrade | grep -E '^[0-9]+ upgraded' || echo '0 upgraded'")
+        upgradable_list=$(run_on_node "${node_ip}" "apt-get update -q ${apt_net_opts} >/dev/null 2>&1 && apt-get -s dist-upgrade | grep -E '^[0-9]+ upgraded' || echo '0 upgraded'")
         log "[DRY-RUN] Node '${node_name}': ${upgradable_list}"
     else
         log "[*] Updating package repositories and upgrading packages on '${node_name}'..."
-        if run_on_node "${node_ip}" "export DEBIAN_FRONTEND=noninteractive && apt-get update -q && apt-get dist-upgrade -y -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" && apt-get autoremove -y -q --purge && apt-get clean && rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin 2>/dev/null && journalctl --vacuum-size=100M --vacuum-time=14d >/dev/null 2>&1"; then
+        if run_on_node "${node_ip}" "export DEBIAN_FRONTEND=noninteractive && apt-get update -q ${apt_net_opts} && apt-get dist-upgrade -y ${apt_net_opts} -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" && apt-get autoremove -y -q --purge && apt-get clean && rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin 2>/dev/null && journalctl --vacuum-size=100M --vacuum-time=14d >/dev/null 2>&1"; then
             log "[+] Host packages on node '${node_name}' updated successfully."
         else
             log "[-] Error: Package upgrade on '${node_name}' reported a non-zero exit code."
@@ -243,10 +268,24 @@ if [ "$PROCESS_NODE2" = true ]; then
     update_pve_host "node-2" "${NODE2_HOST}"
 fi
 
+if [ "$PROCESS_NODE3" = true ] && [ -n "${NODE3_HOST}" ]; then
+    update_pve_host "node-3" "${NODE3_HOST}"
+fi
+
 # ==============================================================================
 # 2. Dynamic Guest OS Updates across all LXC Containers
 # ==============================================================================
 log_header "STAGE 2: Guest OS Updates for Running Containers"
+
+get_ct_apt_opts() {
+    local node_ip="$1"
+    local ct_id="$2"
+    local opts="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+    if ! run_in_ct "${node_ip}" "${ct_id}" "ip -6 route show default 2>/dev/null | grep -q ." >/dev/null 2>&1; then
+        opts="${opts} -o Acquire::ForceIPv4=true"
+    fi
+    echo "${opts}"
+}
 
 update_lxc_container() {
     local node_name="$1"
@@ -261,14 +300,17 @@ update_lxc_container() {
     local ct_name
     ct_name=$(run_on_node "${node_ip}" "pct config ${ct_id} 2>/dev/null | grep -E '^hostname:' | awk '{print \$2}' || echo 'ct-${ct_id}'")
 
+    local apt_net_opts
+    apt_net_opts=$(get_ct_apt_opts "${node_ip}" "${ct_id}")
+
     if [ "$DRY_RUN" = true ]; then
         log "[DRY-RUN] CT ${ct_id} (${ct_name} on ${node_name}): Checking package updates..."
         local ct_upgradable
-        ct_upgradable=$(run_in_ct "${node_ip}" "${ct_id}" "apt-get update -q >/dev/null 2>&1 && apt-get -s dist-upgrade | grep -E '^[0-9]+ upgraded' || echo '0 upgraded'")
+        ct_upgradable=$(run_in_ct "${node_ip}" "${ct_id}" "apt-get update -q ${apt_net_opts} >/dev/null 2>&1 && apt-get -s dist-upgrade | grep -E '^[0-9]+ upgraded' || echo '0 upgraded'")
         log "[DRY-RUN] CT ${ct_id} (${ct_name}): ${ct_upgradable}"
     else
         log "[*] Updating CT ${ct_id} (${ct_name} on ${node_name})..."
-        if run_in_ct "${node_ip}" "${ct_id}" "export DEBIAN_FRONTEND=noninteractive && apt-get update -q && apt-get dist-upgrade -y -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" && apt-get autoremove -y -q --purge && apt-get clean && rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin 2>/dev/null && journalctl --vacuum-size=100M --vacuum-time=14d >/dev/null 2>&1 && if [ \"${ct_id}\" = \"900\" ]; then rm -rf /root/.cache/go-build/* /root/.cache/pip/* 2>/dev/null || true; fi"; then
+        if run_in_ct "${node_ip}" "${ct_id}" "export DEBIAN_FRONTEND=noninteractive && apt-get update -q ${apt_net_opts} && apt-get dist-upgrade -y ${apt_net_opts} -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" && apt-get autoremove -y -q --purge && apt-get clean && rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin 2>/dev/null && journalctl --vacuum-size=100M --vacuum-time=14d >/dev/null 2>&1 && if [ \"${ct_id}\" = \"900\" ]; then rm -rf /root/.cache/go-build/* /root/.cache/pip/* 2>/dev/null || true; fi"; then
             log "[+] CT ${ct_id} (${ct_name}) updated successfully."
         else
             log "[!] Warning: CT ${ct_id} (${ct_name}) OS package update reported non-zero status. Continuing with next container..."
@@ -279,6 +321,7 @@ update_lxc_container() {
 
 ACTIVE_NODE1_CTS=()
 ACTIVE_NODE2_CTS=()
+ACTIVE_NODE3_CTS=()
 
 if [ "$PROCESS_NODE1" = true ]; then
     log "[*] Discovering active containers on Utility Node (${NODE1_HOST})..."
@@ -297,6 +340,16 @@ if [ "$PROCESS_NODE2" = true ]; then
     for ct in "${ACTIVE_NODE2_CTS[@]}"; do
         [ -z "${ct}" ] || [ "${ct}" = "602" ] && continue
         update_lxc_container "node-2" "${NODE2_HOST}" "${ct}"
+    done
+fi
+
+if [ "$PROCESS_NODE3" = true ] && [ -n "${NODE3_HOST}" ]; then
+    log "[*] Discovering active containers on Edge Node (${NODE3_HOST})..."
+    mapfile -t ACTIVE_NODE3_CTS < <(get_running_cts "${NODE3_HOST}")
+    log "[+] Active containers on node-3: ${ACTIVE_NODE3_CTS[*]:-none}"
+    for ct in "${ACTIVE_NODE3_CTS[@]}"; do
+        [ -z "${ct}" ] || [ "${ct}" = "602" ] && continue
+        update_lxc_container "node-3" "${NODE3_HOST}" "${ct}"
     done
 fi
 
@@ -380,10 +433,12 @@ update_cloudflared() {
         cf_ver=$(run_in_ct "${node_ip}" "${ct_id}" "cloudflared --version 2>&1 || echo 'unknown'")
         log "[DRY-RUN] Cloudflared (CT ${ct_id}) current: ${cf_ver}"
     else
+        local apt_net_opts
+        apt_net_opts=$(get_ct_apt_opts "${node_ip}" "${ct_id}")
         run_in_ct "${node_ip}" "${ct_id}" "
             TMP_DEB=\$(mktemp /tmp/cloudflared.XXXXXX.deb)
             if curl -fsSL --retry 3 --connect-timeout 10 -o \"\$TMP_DEB\" \"https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb\"; then
-                dpkg -i \"\$TMP_DEB\" >/dev/null 2>&1 || apt-get install -f -y -q >/dev/null 2>&1
+                dpkg -i \"\$TMP_DEB\" >/dev/null 2>&1 || apt-get ${apt_net_opts} install -f -y -q >/dev/null 2>&1
                 rm -f \"\$TMP_DEB\"
                 systemctl restart cloudflared
             else
@@ -630,7 +685,20 @@ if [ "$PROCESS_NODE2" = true ]; then
     if [ ${#ACTIVE_NODE2_CTS[@]} -eq 0 ]; then
         mapfile -t ACTIVE_NODE2_CTS < <(get_running_cts "${NODE2_HOST}")
     fi
-    update_node_docker_stacks "node-2" "${NODE2_HOST}" "${ACTIVE_NODE2_CTS[@]}"
+    if [ ${#ACTIVE_NODE2_CTS[@]} -gt 0 ]; then
+        update_node_docker_stacks "node-2" "${NODE2_HOST}" "${ACTIVE_NODE2_CTS[@]}"
+    fi
+fi
+
+if [ "$PROCESS_NODE3" = true ] && [ -n "${NODE3_HOST}" ]; then
+    if [ ${#ACTIVE_NODE3_CTS[@]} -eq 0 ]; then
+        mapfile -t ACTIVE_NODE3_CTS < <(get_running_cts "${NODE3_HOST}")
+    fi
+    if [ ${#ACTIVE_NODE3_CTS[@]} -gt 0 ]; then
+        update_node_docker_stacks "node-3" "${NODE3_HOST}" "${ACTIVE_NODE3_CTS[@]}"
+    else
+        log "[*] No running containers on node-3. Skipping Docker stack scan."
+    fi
 fi
 
 # ==============================================================================

@@ -98,7 +98,7 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --type <custom|thirdparty|native>   Workload archetype (required)"
             echo "  --name <app-name>                   Application name (alphanumeric, lowercase)"
-            echo "  --node <node-1|node-2>              Target Proxmox node (default: node-2)"
+            echo "  --node <node-1|node-2|node-3>       Target Proxmox node (default: node-2)"
             echo "  --repo <org/repo>                   GitHub repo for custom app (e.g. youruser/myapp)"
             echo "  --port <container-port>             Internal application port (default: 8080)"
             echo "  --memory <mb>                       RAM in MB (default: 2048)"
@@ -145,7 +145,7 @@ if [ "$INTERACTIVE" = true ]; then
         read -r -p "Enter application name (e.g. my-service): " APP_NAME
     fi
 
-    read -r -p "Target Proxmox node [node-1/node-2] (default: ${TARGET_NODE}): " node_choice
+    read -r -p "Target Proxmox node [node-1/node-2/node-3] (default: ${TARGET_NODE}): " node_choice
     TARGET_NODE="${node_choice:-${TARGET_NODE}}"
 
     if [ -z "${APP_NAME}" ]; then
@@ -154,7 +154,7 @@ if [ "$INTERACTIVE" = true ]; then
     fi
 
     if [ "${WORKLOAD_TYPE}" = "custom" ] && [ -z "${APP_REPO}" ]; then
-        read -r -p "GitHub repo slug or container image (e.g. lambertaurelle/${APP_NAME}): " APP_REPO
+        read -r -p "GitHub repo slug or container image (e.g. your-github-user/${APP_NAME}): " APP_REPO
     fi
 
     read -r -p "Primary application port (default: ${APP_PORT}): " port_choice
@@ -182,7 +182,7 @@ fi
 APP_NAME=$(echo "${APP_NAME:-app}" | tr '[:upper:]' '[:lower:]' | tr '_' '-' | sed -E 's/[^a-z0-9\-]//g')
 APP_IDENTIFIER=$(echo "${APP_NAME}" | tr '-' '_')
 WORKLOAD_TYPE="${WORKLOAD_TYPE:-custom}"
-APP_REPO="${APP_REPO:-lambertaurelle/${APP_NAME}}"
+APP_REPO="${APP_REPO:-your-github-user/${APP_NAME}}"
 
 # ------------------------------------------------------------------------------
 # 2. Auto-Detect Next Available CTID & MAC
@@ -223,6 +223,13 @@ else
     STACK_DIR="${REPO_ROOT}/stacks/${APP_NAME}"
 fi
 
+case "${TARGET_NODE}" in
+    node-1) TOFU_NODE_EXPR="var.utility_node_name" ;;
+    node-2) TOFU_NODE_EXPR="var.compute_node_name" ;;
+    node-3) TOFU_NODE_EXPR="var.edge_node_name" ;;
+    *)      TOFU_NODE_EXPR="\"${TARGET_NODE}\"" ;;
+esac
+
 TOFU_CONTENT=$(cat <<TOFU_EOF
 # ==============================================================================
 # ${APP_NAME} LXC Container
@@ -233,7 +240,7 @@ TOFU_CONTENT=$(cat <<TOFU_EOF
 module "ct_${APP_IDENTIFIER}" {
   source = "./modules/app-container"
 
-  node_name   = "${TARGET_NODE}"
+  node_name   = ${TOFU_NODE_EXPR}
   vm_id       = ${APP_CTID}
   hostname    = "${APP_NAME}"
   description = "Managed by OpenTofu | ${APP_NAME} (${WORKLOAD_TYPE})"
@@ -276,13 +283,12 @@ services:
 
   # Lightweight Instant Deployment Receiver (Pulls and restarts on push-to-main)
   watchtower:
-    image: containrrr/watchtower:latest
+    image: nickfedor/watchtower:1
     container_name: ${APP_NAME}-watchtower
     restart: unless-stopped
-    command: --http-api-update --http-api-token "\${WATCHTOWER_HTTP_API_TOKEN}" --interval 86400 --label-enable
+    command: --http-api-endpoints update --http-api-token "\${WATCHTOWER_HTTP_API_TOKEN}" --interval 86400 --label-enable
     environment:
       - WATCHTOWER_HTTP_API_TOKEN=\${WATCHTOWER_HTTP_API_TOKEN}
-      - DOCKER_API_VERSION=1.45
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /root/.docker/config.json:/config.json:ro

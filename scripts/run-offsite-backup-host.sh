@@ -21,6 +21,7 @@ if [ -f "${REPO_ROOT}/homelab-secrets.env" ]; then
 fi
 
 NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
 CTID="${OFFSITE_BACKUP_CT_ID:-602}"
 MAX_WAIT_SEC="${OFFSITE_BACKUP_HOST_TIMEOUT_SEC:-14400}"
 
@@ -44,8 +45,13 @@ cleanup_post_hook() {
 }
 trap cleanup_post_hook EXIT INT TERM
 
-# 1. Wait for any active VZDump job on node-1 or node-2
-while pgrep -x vzdump >/dev/null 2>&1 || ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=2 "root@${NODE2_IP}" "pgrep -x vzdump >/dev/null 2>&1" 2>/dev/null; do
+# 1. Wait for any active VZDump job on cluster nodes (node-1, node-2, optional node-3)
+is_vzdump_active() {
+    pgrep -x vzdump >/dev/null 2>&1 \
+        || ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=2 "root@${NODE2_IP}" "pgrep -x vzdump >/dev/null 2>&1" 2>/dev/null \
+        || { [ -n "${NODE3_IP}" ] && ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=2 "root@${NODE3_IP}" "pgrep -x vzdump >/dev/null 2>&1" 2>/dev/null; }
+}
+while is_vzdump_active; do
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] [*] Waiting for active VZDump job to finish..."
     sleep 30
 done

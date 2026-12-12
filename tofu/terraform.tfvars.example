@@ -22,6 +22,13 @@ utility_node_address = "10.0.0.10"
 compute_node_name    = "node-2"
 compute_node_address = "10.0.0.20"
 
+# Node 3: Edge / AI Compute Host (Optional — leave empty in 1- or 2-node deployments)
+edge_node_name       = ""
+edge_node_address    = ""
+# Example for 3-node cluster:
+# edge_node_name     = "node-3"
+# edge_node_address  = "10.0.0.30"
+
 # Target node for declarative application containers (default: node-2, overridable to node-1)
 app_node_name        = "node-2"
 
@@ -135,33 +142,6 @@ adguard_secondary_ssh_public_keys = [
 
 # LXC Privilege mode (true = unprivileged)
 adguard_secondary_unprivileged = true
-
-# ==============================================================================
-# Monitoring (Uptime Kuma) LXC Configuration (Node: node-1)
-# ==============================================================================
-monitoring_ct_id            = 601
-monitoring_hostname         = "monitoring"
-monitoring_cores            = 2
-monitoring_memory           = 1024
-monitoring_swap             = 512
-monitoring_disk_storage     = "local-lvm"
-monitoring_disk_size        = 16
-monitoring_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
-
-# Networking
-monitoring_network_bridge = "vmbr0"
-monitoring_mac_address    = "bc:24:11:00:06:01"
-monitoring_ipv4_address   = "dhcp"
-
-# SSH keys to inject for root access
-monitoring_ssh_public_keys = [
-  # "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... root@mgmt-devops",
-  # "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACA... root@node-1",
-  # "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACA... root@node-2"
-]
-
-# LXC Privilege mode (false = privileged for Docker nesting)
-monitoring_unprivileged = false
 
 # ==============================================================================
 # Offsite Cloud Backup LXC Configuration (Node: node-1)

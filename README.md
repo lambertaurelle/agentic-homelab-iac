@@ -18,7 +18,7 @@ Most homelab repositories are cluttered with monolithic personal stacks (Plex, t
    - 🛡️ **AdGuard Home** (`CT 501`): Local DNS resolver, ad-blocking, and DHCP management.
    - 🚇 **Cloudflare Tunnel** (`CT 510`): Zero-trust inbound access without opening firewall ports.
    - 🔐 **Tailscale** (`CT 520`): Opt-in Mesh VPN subnet router and SSH bastion.
-   - 📊 **Uptime Kuma** (`CT 601`): Health monitoring and instant Discord/Telegram alerts.
+   - 🔔 **Deterministic SRE & Discord Alerts** (`daily-sre-check.sh`): Zero-token daily cluster, DNS, backup & drift probing with instant Discord webhook notifications.
    - ☁️ **Offsite Cloud Backup** (`CT 602`): Differential client-side encrypted (AES-256) cloud backups (pCloud, S3, B2 via Restic + Rclone) with remote quota alerts.
    - 🛠️ **`mgmt-devops`** (`CT 900`): Dedicated unprivileged IaC control plane running OpenTofu and Antigravity CLI.
 2. **Dynamic Workload Scaffolding**: Any additional application (Immich, Plex, Vaultwarden, custom APIs) is designed, sized, and deployed on demand in seconds by asking your AI agent.
@@ -43,7 +43,7 @@ flowchart TD
         DNS["CT 501: AdGuard Home (DNS & DHCP)"]
         Ingress["CT 510: Cloudflare Tunnel (Ingress)"]
         VPN["CT 520: Tailscale (Mesh VPN & Subnet Router)"]
-        Kuma["CT 601: Uptime Kuma (Observability)"]
+        SRE["daily-sre-check.sh (Zero-Token SRE & Discord Alerts)"]
         Backup["CT 602: Offsite Cloud Backup (Restic/Rclone)"]
     end
 
@@ -62,7 +62,7 @@ flowchart TD
 
 Before cloning this repository, you need at least one functional Proxmox VE hypervisor host.
 
-1. **Install Proxmox VE 8.x**: Follow the [Official Proxmox VE Installation Guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.html#_installation).
+1. **Install Proxmox VE 8.x / 9.x**: Follow the [Official Proxmox VE Installation Guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.html#_installation).
 2. **Network & Bridge**: Ensure `vmbr0` is configured with an active IP address on your local LAN.
 3. *(Optional) Multi-Node Cluster*: If you have multiple machines, join them via [Proxmox Cluster Manager](https://pve.proxmox.com/pve-docs/pve-admin-guide.html#chapter_pvecm) (`pvecm create <name>` and `pvecm add <ip>`).
 
@@ -79,7 +79,7 @@ SSH into your primary Proxmox host shell and execute:
 curl -fsSL https://raw.githubusercontent.com/lambertaurelle/agentic-homelab-iac/main/scripts/setup-mgmt-lxc.sh | bash
 ```
 
-This creates an unprivileged, nested Debian 12 LXC container (`CT 900`: `mgmt-devops`) and installs:
+This creates an unprivileged, nested Debian 12 / 13 LXC container (`CT 900`: `mgmt-devops` — `2` vCPU, `4096 MB` RAM, `16 GB` disk) and installs:
 - **OpenTofu** (Open-source Terraform engine)
 - **Git**, **cURL**, **jq**, **sudo**
 - **1Password CLI** (`op`)
@@ -116,7 +116,7 @@ The `@proxmox-ops` agent will activate the `proxmox-bootstrap` skill and guide y
 - Auto-detecting your Proxmox node names and storage pools (`local-lvm`, `local-zfs`).
 - Configuring secrets (Proxmox API credentials, optional Cloudflare Tunnel token).
 - Running `tofu init` and generating an OpenTofu execution plan for your review.
-- Running `tofu apply` and applying post-install configurations for AdGuard, Cloudflared, and Uptime Kuma.
+- Running `tofu apply` and applying post-install configurations for AdGuard, Cloudflared, Offsite Backup, and Discord alerts.
 - Outputting an interactive dashboard with all active service endpoints.
 
 ---
@@ -132,7 +132,7 @@ Manage your homelab from anywhere (browser, laptop, or mobile) using **Antigravi
 2. **Pair with Web UI**: Open [antigravity.google.com](https://antigravity.google.com) and pair your workspace.
 3. **Interact with Specialized Agents**:
    - Ask `@proxmox-ops`: *"Run a cluster health check and check for OpenTofu drift"*
-   - Ask `@proxmox-ops`: *"Why is container 601 reporting connection timeouts?"*
+   - Ask `@proxmox-ops`: *"Why is container 510 reporting connection timeouts?"*
    - Ask `@proxmox-ops`: *"Perform a safe rolling reboot of the cluster"*
 
 ---
@@ -264,19 +264,31 @@ agentic-homelab-iac/
 │   ├── HOMELAB_APP_ONBOARDING_GUIDE.md # Workload scaffolding & onboarding runbook
 │   ├── MAINTENANCE.md              # Operations guide, update engine & rolling reboots
 │   ├── SECURITY_EXCEPTIONS.md      # DevSecOps risk acceptance register
+│   ├── TAILSCALE.md                # Tailscale Subnet Router & SSH Bastion guide (CT 520)
 │   └── instance/                   # Private instance overlay (topology, hardware, inventory, AGENTS.md)
 ├── scripts/
+│   ├── audit-doc-vs-live.sh        # Read-only doc-vs-live coherence auditor
 │   ├── bootstrap-docker-host.sh    # Day-0 Docker installer inside LXC
 │   ├── bootstrap-secrets.sh        # Generates terraform.tfvars from secrets.env
+│   ├── check-doc-sync.sh           # Code-to-doc alignment & inventory audit gate
+│   ├── check-subnet-isolation.sh   # Bidirectional core/instance subnet isolation guard
+│   ├── configure-adguard-dhcp.sh   # AdGuard Home DNS & DHCP configuration helper
+│   ├── daily-sre-check.sh          # Zero-token morning SRE health probe & Discord alert
+│   ├── inspect-backup.sh           # Non-destructive CT 602 offsite backup log/snapshot inspector
 │   ├── install-adguard.sh          # AdGuard Home setup script
 │   ├── install-antigravity-remote.sh # Antigravity Remote Control daemon installer
 │   ├── install-cloudflared.sh      # Cloudflare Tunnel connector installer
+│   ├── install-git-hooks.sh        # Git pre-commit/pre-push hook installer
 │   ├── install-offsite-backup.sh   # Offsite cloud backup worker installer (CT 602)
 │   ├── install-tailscale.sh        # Tailscale Subnet Router & SSH Bastion installer (CT 520)
 │   ├── manage-backup-targets.sh    # Declarative backup target dataset CLI
+│   ├── pve-exec.sh                 # Standardized hypervisor execution wrapper (local/SSH)
+│   ├── reconcile-stacks.sh         # Declarative GitOps Docker Compose stack reconciler
 │   ├── restore-all-lxc.sh          # Automated VZDump container restoration
+│   ├── run-offsite-backup-host.sh  # Host wrapper for ephemeral CT 602 offsite backup
 │   ├── run-offsite-backup.sh       # Restic + Rclone differential backup runner
 │   ├── scaffold-app.sh             # Dynamic 3-mode workload scaffolder CLI
+│   ├── scan-security.sh            # Unified DevSecOps audit (Checkov, Trivy, Gitleaks, ShellCheck)
 │   ├── scheduled-reboot.sh         # Safe rolling reboot engine
 │   ├── setup-discord-alerts.sh     # Discord webhook alerting setup
 │   ├── setup-maintenance-cron.sh   # Maintenance cron synchronization
@@ -284,14 +296,14 @@ agentic-homelab-iac/
 │   ├── setup-offsite-backup-schedule.sh # Daily 03:45 AM offsite backup cron installer
 │   ├── setup-proxmox-nas-backups.sh # Configures backup storage & VZDump
 │   ├── update-cluster-stack.sh     # Daily cluster update engine
+│   ├── vzdump-hook.sh              # VZDump pre/post snapshot hook dispatcher
 │   └── instance/                   # Custom instance installer & maintenance scripts
 ├── stacks/
-│   ├── monitoring/                 # Uptime Kuma Docker Compose Stack (Core Baseline)
-│   └── instance/                   # Custom personal Docker Compose stacks (Immich, Seedbox, etc.)
+│   ├── offsite-backup/             # Offsite cloud backup runtime configuration
+│   └── instance/                   # Custom personal Docker Compose stacks
 └── tofu/
-    ├── ct-adguard.tf               # Core AdGuard Home LXC definition (CT 501)
-    ├── ct-cloudflared.tf           # Core Cloudflare Tunnel LXC definition (CT 510)
-    ├── ct-monitoring.tf            # Core Uptime Kuma LXC definition (CT 601)
+    ├── ct-adguard.tf               # Core AdGuard Home LXC definition (CT 501 & CT 502)
+    ├── ct-cloudflared.tf           # Core Cloudflare Tunnel LXC definition (CT 510 & CT 511)
     ├── ct-offsite-backup.tf        # Core Offsite Cloud Backup LXC definition (CT 602)
     ├── ct-tailscale.tf             # Core Tailscale Subnet Router LXC definition (CT 520)
     ├── instance-ct-*.tf            # (Private Overlay) Custom container definitions

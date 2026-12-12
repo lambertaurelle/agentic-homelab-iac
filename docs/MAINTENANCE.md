@@ -19,11 +19,12 @@ gantt
     Offsite Cloud Differential (03:45) :active, 03:45, 30m
 
     section Daily Updates
-    node-1 & node-2 Updates (04:30/04:45):done, 04:30, 30m
+    node-1/2/3 Updates (04:30/04:45/05:00):done, 04:30, 45m
 
     section Weekly Rolling Reboots
     Utility Node node-1 Reboot (Sun 05:15) :crit, 05:15, 15m
-    Compute Node node-2 Reboot (Mon 05:15)  :crit, 05:15, 15m
+    Compute Node node-2 Reboot (Mon 05:15) :crit, 05:15, 15m
+    Edge Node node-3 Reboot (Tue 05:15)    :crit, 05:15, 15m
 
     section Daily Audits & SRE
     DevSecOps Compliance Scan (05:45)  :active, 05:45, 15m
@@ -38,12 +39,14 @@ gantt
 | :--- | :--- | :--- | :--- | :--- |
 | **Daily 03:00 AM** | Active LXC Containers | `/etc/pve/vzdump.cron` | Daily uncompressed (`.tar`, `--compress 0`) VZDump snapshot backups to backup storage (`syno-backup`) for optimal Restic CDC deduplication. Retention: 3 daily, 2 weekly. | `/var/log/vzdump/` |
 | **Daily 03:45 AM** | VZDump & Stateful Datasets | `scripts/setup-offsite-backup-schedule.sh` | Automated differential offsite cloud backup (pCloud, S3, B2 via Restic/Rclone in CT 602). Prunes retention (3 daily, 2 weekly), audits remote quota, and sends unified Discord embed alert. | `CT 602 journald` |
-| **Daily 04:30 / 04:45 AM** | `node-1` (04:30) & `node-2` (04:45) | `scripts/update-cluster-stack.sh` | OS dist-upgrade across hypervisors and LXC containers, native app updates, CT 602 sync, Docker Compose pull/restart/prune. | `/var/log/homelab-updates.log` |
-| **Sunday 05:15 AM** | Utility Node (`node-1`) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Utility Node. Requires Compute Node (`node-2`) and Secondary DNS (`10.0.0.202`) to be healthy. | `/var/log/homelab-reboot.log` |
-| **Monday 05:15 AM** | Compute Node (`node-2`) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Compute Node. Requires Utility Node (`node-1`) and Primary DNS (`10.0.0.201`) to be healthy. | `/var/log/homelab-reboot.log` |
+| **Daily 04:30 / 04:45 / 05:00 AM** | `node-1` (04:30), `node-2` (04:45) & optional `node-3` (05:00) | `scripts/update-cluster-stack.sh` | OS dist-upgrade across hypervisors and LXC containers, native app updates, CT 602 sync, Docker Compose pull/restart/prune. | `/var/log/homelab-updates.log` |
+| **Sunday 05:15 AM** | Utility Node (`node-1`) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Utility Node. Requires all active peer nodes (`node-2`, optional `node-3`), cluster quorum, and Secondary DNS (`10.0.0.202`). | `/var/log/homelab-reboot.log` |
+| **Monday 05:15 AM** | Compute Node (`node-2`) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Compute Node. Requires all active peer nodes (`node-1`, optional `node-3`), cluster quorum, and Primary DNS (`10.0.0.201`). | `/var/log/homelab-reboot.log` |
+| **Tuesday 05:15 AM** | Edge Node (`node-3`, optional) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Edge Node (installed when `NODE3_IP` is set). Requires `node-1`, `node-2`, cluster quorum, and at least one AdGuard DNS (`10.0.0.201` or `10.0.0.202`). | `/var/log/homelab-reboot.log` |
 | **Daily 05:45 AM** | Hypervisors & Management Workspace | `scripts/scan-security.sh` | Daily automated DevSecOps scan (ShellCheck, Tofu fmt/validate, pre-commit, Checkov), unified Discord notification, and markdown audit reports. | `/var/log/homelab-security-audit.log` |
-| **Daily 06:00 AM** | Management Workspace (CT 900) & Cluster | `scripts/daily-sre-check.sh` | Morning SRE Proactive Health Check (Quorum, Storage/RAM, Backups, Updates, Docker stacks, DNS HA, OpenTofu drift, doc sync). Dispatches Discord green embed or triggers Antigravity incident session. | `/var/log/daily-sre-check.log` |
-| **Daily 06:20 AM** | Docs vs Live Cluster / HAOS / Restic | `scripts/audit-doc-vs-live.sh` | Deterministic read-only drift audit comparing live LXC/VZDump/Restic/HAOS/Restore docs against reality. Spawns interactive Antigravity session + `#monitoring` alert only on divergence. | `/var/log/doc-vs-live-audit.log` |
+| **Daily 06:00 AM** | Management Workspace (CT 900) & Cluster | `scripts/daily-sre-check.sh` | Morning SRE Proactive Health Check (Quorum, Storage/RAM, Backups, Updates, Docker stacks, DNS HA, OpenTofu drift, doc sync + optional `scripts/instance/daily-sre-instance-probes.sh` hook). Dispatches Discord green embed or triggers Antigravity incident session. | `/var/log/daily-sre-check.log` |
+| **Daily 06:20 AM** | Docs vs Live Cluster / HAOS / Restic | `scripts/audit-doc-vs-live.sh` | Deterministic read-only drift audit comparing live LXC/VZDump/Restic/HAOS/Restore docs against reality. Spawns interactive Antigravity session + Discord alert only on divergence. | `/var/log/doc-vs-live-audit.log` |
+| **Weekly (Instance Hook)** | Optional Instance Cron (`scripts/instance/setup-instance-cron.sh`) | `scripts/setup-maintenance-cron.sh` | Automatically invokes `scripts/instance/setup-instance-cron.sh` when present to install private instance schedules (e.g., weekly obsolescence/CVE audit) and logrotate policies. | `/var/log/weekly-homelab-audit.log` |
 | **Every 5 Minutes** | Primary AdGuard (CT 501) | `adguardhome-sync.service` | Bi-directional replication of DNS rules, rewrites, and static DHCP leases from CT 501 to CT 502. | `journalctl -u adguardhome-sync` |
 
 
@@ -56,14 +59,15 @@ The update engine provides end-to-end patching across hypervisors, native LXC pa
 ### Update Workflow Stages
 
 1. **Stage 1: Proxmox VE Host Updates**
-   - Refreshes Proxmox repository indexes (`pve-no-subscription`) and Debian packages, executing `apt-get dist-upgrade -y` with non-interactive dpkg flags on both the Utility Node (`node-1`) and Compute Node (`node-2`).
+   - Refreshes Proxmox repository indexes (`pve-no-subscription`) and Debian packages, executing `apt-get dist-upgrade -y` with non-interactive dpkg flags across all active hypervisor nodes (`node-1`, `node-2`, and optional `node-3`).
    - Error-resilient host processing ensures container and stack updates continue even during intermittent upstream mirror delays.
    - Cleans orphaned packages and apt cache (`apt-get autoremove`, `apt-get clean`).
 
 2. **Stage 2: LXC Container OS Updates**
-   - Iterates through running containers across both nodes:
-     - **Utility Node (`node-1`)**: CT 501 (`adguard-primary`), CT 510 (`cloudflared-primary`), CT 520 (`tailscale`), CT 601 (`monitoring`), CT 900 (`mgmt-devops`).
+   - Iterates through running containers across active nodes:
+     - **Utility Node (`node-1`)**: CT 501 (`adguard-primary`), CT 510 (`cloudflared-primary`), CT 520 (`tailscale`), CT 900 (`mgmt-devops`), plus any dynamic workloads on `node-1`.
      - **Compute Node (`node-2`)**: CT 502 (`adguard-secondary`), CT 511 (`cloudflared-secondary`), plus all dynamically discovered application containers.
+     - **Edge Node (`node-3`, optional)**: All dynamically discovered edge/AI containers when `NODE3_IP` is configured.
    - Executes Debian security and package upgrades inside each container via `pct exec`.
 
 3. **Stage 3: Native Application Updates**
@@ -74,8 +78,7 @@ The update engine provides end-to-end patching across hypervisors, native LXC pa
    - **Instance Workloads Hook**: Executes `scripts/instance/update-instance-workloads.sh` if present to update custom native packages.
 
 4. **Stage 4: Docker Compose Stacks (Pull, Update & Prune)**
-   - **CT 601 (`monitoring`)**: Updates `/opt/monitoring` (Uptime Kuma).
-   - **Custom Application Stacks**: Pulls latest container images and restarts stacks for all active compose directories in `/opt/`.
+   - **Application Stacks**: Pulls latest container images and restarts stacks for all active compose directories in `/opt/` (respecting `homelab.managed-lifecycle=true` scale-to-zero containers).
    - Executes `docker image prune -f` after each stack update to reclaim NVMe disk space.
 
 ### CLI Usage & Manual Execution
@@ -90,6 +93,7 @@ The update engine provides end-to-end patching across hypervisors, native LXC pa
 # Target a specific node only
 /root/homelab-iac/scripts/update-cluster-stack.sh --node node-1
 /root/homelab-iac/scripts/update-cluster-stack.sh --node node-2
+/root/homelab-iac/scripts/update-cluster-stack.sh --node node-3
 
 # Custom SSH connection timeout for unreachable host fast-fail (default: 3 seconds)
 CONNECT_TIMEOUT=5 /root/homelab-iac/scripts/update-cluster-stack.sh
@@ -106,24 +110,25 @@ To maintain 100% uptime for high-availability services (DNS, DHCP, Ingress), hyp
 
 ```mermaid
 flowchart TD
-    Start(["Scheduled Reboot Invoked"]) --> Detect["Detect Current Node Identity"]
-    Detect --> Guard1{"Guard 1: Ping Peer Node?"}
-    Guard1 -- "Unreachable" --> Abort1["ABORT: Peer node is down. Log critical error."]
-    Guard1 -- "Responsive" --> Guard2{"Guard 2: Query Peer AdGuard DNS?"}
+    Start(["Scheduled Reboot Invoked"]) --> Detect["Detect Current Node Identity (node-1 / node-2 / node-3)"]
+    Detect --> Guard1{"Guard 1: All Peers Reachable & Quorum OK?"}
+    Guard1 -- "Failed" --> Abort1["ABORT: Peer down or quorum lost. Log critical error."]
+    Guard1 -- "OK" --> Guard2{"Guard 2: Query Peer AdGuard DNS?"}
     Guard2 -- "Resolution Failed" --> Abort2["ABORT: Peer DNS failed. Log critical error."]
-    Guard2 -- "DNS Resolved OK" --> Sync["Sync Filesystem Buffers"]
+    Guard2 -- "DNS Resolved OK" --> Guard3{"Guard 3: Active Backup/Update & Pre-Hooks?"}
+    Guard3 -- "Busy" --> Abort3["ABORT: Maintenance or backup in progress."]
+    Guard3 -- "Clear" --> Sync["Sync Filesystem Buffers"]
     Sync --> Reboot["Trigger systemctl reboot"]
 ```
 
 ### Pre-Reboot Safety Guards & Maintenance Extension Hooks
 
-1. **Guard 1: Peer Node Reachability**:
-   - On Utility Node (`node-1`, 10.0.0.10): Pings Compute Node (`node-2`, 10.0.0.20).
-   - On Compute Node (`node-2`, 10.0.0.20): Pings Utility Node (`node-1`, 10.0.0.10).
+1. **Guard 1: Peer Nodes Reachability & Cluster Quorum**:
+   - Verifies every active peer node responds to ping (`node-1`, `node-2`, and `node-3` when `NODE3_IP` is configured) AND verifies `pvecm status` reports `Quorate: Yes` so rebooting one host never drops a 3-node cluster below quorum (`2/3`).
    - **Action if failed**: Aborts reboot immediately with exit code 2.
 
 2. **Guard 2: Peer DNS Service Health**:
-   - Queries the peer AdGuard resolver (`ADGUARD_SECONDARY_IP` / `ADGUARD_PRIMARY_IP`), validating both `dig` exit status and actual answer records (rejecting `;;` error strings).
+   - Queries the peer AdGuard resolver (`ADGUARD_SECONDARY_IP` on `node-1`, `ADGUARD_PRIMARY_IP` on `node-2`, or Primary/Secondary on `node-3`), validating both `dig` exit status and actual answer records (rejecting `;;` error strings).
    - **Action if failed**: Aborts reboot immediately with exit code 3 to avoid total LAN DNS outage.
 
 3. **Guard 3: Active Operations Protection & Graceful Workload Hooks**:
@@ -152,9 +157,10 @@ If crontabs ever need to be restored or re-synchronized across nodes:
 /root/homelab-iac/scripts/setup-maintenance-cron.sh
 ```
 
-This synchronizes all scripts and configurations to `/root/homelab-iac/` on both nodes, sets executable permissions, and installs the crontabs:
+This synchronizes all scripts and configurations to `/root/homelab-iac/` on all configured cluster nodes, sets executable permissions, and installs the crontabs:
 - `node-1` (Utility Node): `30 4 * * * update-cluster-stack.sh --node node-1`, `15 5 * * 0 scheduled-reboot.sh`, & `45 5 * * * scan-security.sh --discord --report`
 - `node-2` (Compute Node): `45 4 * * * update-cluster-stack.sh --node node-2` & `15 5 * * 1 scheduled-reboot.sh`
+- `node-3` (Edge Node, when `NODE3_IP` is set): `0 5 * * * update-cluster-stack.sh --node node-3` & `15 5 * * 2 scheduled-reboot.sh`
 - `CT 900` (`mgmt-devops`): `0 6 * * * daily-sre-check.sh` & `20 6 * * * audit-doc-vs-live.sh`
 
 ---
@@ -254,7 +260,7 @@ Follow this checklist whenever adding a new LXC container or Docker Compose stac
 1. Create a new OpenTofu configuration file `tofu/ct-<name>.tf`.
 2. Define the container specifications:
    - Assign the next available CTID (e.g. `701`) and deterministic MAC (`bc:24:11:00:XX:YY`, e.g. `bc:24:11:00:07:01`).
-   - Assign target node: `var.utility_node_name` (Utility Node `node-1`) or `var.compute_node_name` (Compute Node `node-2`).
+   - Assign target node: `var.utility_node_name` (Utility Node `node-1`), `var.compute_node_name` (Compute Node `node-2`), or `var.edge_node_name` (optional Edge Node `node-3`).
    - Set `started = true` and `start_on_boot = true`.
    - Set startup boot order: `startup { order = 3, up_delay = 10 }` (application workloads).
    - Inject cluster SSH public keys (`var.<name>_ssh_public_keys`).
@@ -293,6 +299,7 @@ resource "proxmox_virtual_environment_container" "example" {
   }
 
   operating_system {
+    # Debian 12 (Bookworm) or Debian 13 (Trixie) standard template
     template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
     type             = "debian"
   }
@@ -377,7 +384,7 @@ resource "proxmox_virtual_environment_container" "example" {
 
 1. **Dynamic Container & Compose Discovery**:
    - `scripts/update-cluster-stack.sh` dynamically queries running containers on each node (`pct list`) for OS upgrades.
-   - Stage 4 dynamically inspects `/opt/*/` across all active containers for `docker-compose.yml` definitions, pulling latest images and applying updates automatically at 05:00 AM daily.
+   - Stage 4 dynamically inspects `/opt/*/` across all active containers for `docker-compose.yml` definitions, pulling latest images and applying updates automatically during the staggered daily update windows (`04:30` / `04:45` / `05:00 AM`).
 2. If the workload requires custom native update commands or non-standard binaries, register a dedicated helper in **Stage 3**.
 3. Sync updated maintenance scripts to all cluster nodes:
    ```bash
@@ -413,12 +420,15 @@ resource "proxmox_virtual_environment_container" "example" {
 
 ---
 
-### Step 6: Health Checks & Uptime Monitoring
+### Step 6: Health Checks & SRE Probe Verification
 1. Verify the container is running and healthy:
    ```bash
    pct exec <CTID> -- docker compose ps
    ```
-2. If monitoring is desired, add a new HTTP or TCP probe in the Uptime Kuma dashboard (`http://10.0.0.62:3001` or `https://kuma.example.com`).
+2. Verify the workload passes the deterministic morning SRE health check (and optional instance HTTP/Docker probes under `scripts/instance/daily-sre-instance-probes.sh`):
+   ```bash
+   ./scripts/daily-sre-check.sh --dry-run
+   ```
 
 ---
 

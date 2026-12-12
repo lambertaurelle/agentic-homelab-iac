@@ -8,6 +8,8 @@
 #        30 4 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-1 >> /var/log/homelab-updates.log 2>&1
 #      - node-2: 04:45 AM daily
 #        45 4 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-2 >> /var/log/homelab-updates.log 2>&1
+#      - node-3 (optional, when NODE3_IP is set): 05:00 AM daily
+#        0 5 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-3 >> /var/log/homelab-updates.log 2>&1
 #
 #   2. Daily security audit cron job (05:45 AM daily) on node-1:
 #      45 5 * * * if pct status 900 2>/dev/null | grep -q 'running'; then pct exec 900 -- /root/homelab-iac/scripts/scan-security.sh --discord --report; else /root/homelab-iac/scripts/scan-security.sh --discord --report; fi >> /var/log/homelab-security-audit.log 2>&1
@@ -17,12 +19,14 @@
 #        15 5 * * 0 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
 #      - node-2: Monday 05:15 AM
 #        15 5 * * 1 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
+#      - node-3 (optional, when NODE3_IP is set): Tuesday 05:15 AM
+#        15 5 * * 2 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
 #
 #   4. Daily Morning SRE Proactive Health Check (06:00 AM daily) on CT 900:
 #      0 6 * * * /root/homelab-iac/scripts/daily-sre-check.sh >> /var/log/daily-sre-check.log 2>&1
 #
 #   5. Logrotate (/etc/logrotate.d/homelab-maintenance) and Journald size limits (100M).
-#   6. Syncs scripts (including scripts/instance/) to /root/homelab-iac/scripts on both nodes.
+#   6. Syncs scripts (including scripts/instance/) to /root/homelab-iac/scripts on all cluster nodes.
 # ==============================================================================
 set -euo pipefail
 
@@ -37,6 +41,7 @@ fi
 
 NODE1_IP="${NODE1_IP:-10.0.0.10}"
 NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
 
 echo "=============================================================================="
 echo "    Homelab Maintenance & Cron Automation Installer                          "
@@ -125,32 +130,48 @@ if ! run_on_node "${NODE2_IP}" "true"; then
 fi
 echo "[+] Node 2 (${NODE2_IP}) is reachable."
 
+if [ -n "${NODE3_IP}" ]; then
+    if ! run_on_node "${NODE3_IP}" "true"; then
+        echo "[-] Error: Cannot reach node-3 host at ${NODE3_IP}" >&2
+        exit 1
+    fi
+    echo "[+] Node 3 (${NODE3_IP}) is reachable."
+fi
+
 # ------------------------------------------------------------------------------
 # 2. Synchronize Scripts
 # ------------------------------------------------------------------------------
 echo "[*] Step 2/6: Deploying maintenance scripts to cluster nodes..."
 sync_scripts_to_node "${NODE1_IP}" "node-1"
 sync_scripts_to_node "${NODE2_IP}" "node-2"
+if [ -n "${NODE3_IP}" ]; then
+    sync_scripts_to_node "${NODE3_IP}" "node-3"
+fi
 
 # ------------------------------------------------------------------------------
 # 3. Configure Crontab on Nodes
 # ------------------------------------------------------------------------------
-echo "[*] Step 3/6: Installing cron schedules on node-1 and node-2..."
+echo "[*] Step 3/6: Installing cron schedules on cluster nodes..."
 
 # Node 1 Crontab Definition
 # Daily 04:30 AM update + Daily 05:45 AM security audit + Sunday 05:15 AM rolling reboot
 run_on_node "${NODE1_IP}" "bash -s" <<'CRON_NODE1_EOF'
 # Read current crontab excluding previous homelab maintenance entries
-EXISTING_CRON=$(crontab -l 2>/dev/null | grep -v 'update-cluster-stack\.sh' | grep -v 'scan-security\.sh' | grep -v 'scheduled-reboot\.sh' | grep -v '# Homelab Maintenance' || true)
+EXISTING_CRON=$(crontab -l 2>/dev/null | grep -v '^PATH=' | grep -v 'update-cluster-stack\.sh' | grep -v 'scan-security\.sh' | grep -v 'scheduled-reboot\.sh' | grep -v '# Homelab Maintenance' | sed '/^$/d' || true)
 
 # Write updated crontab
-cat <<EOF | crontab -
-${EXISTING_CRON}
+{
+printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
+if [ -n "${EXISTING_CRON}" ]; then
+    printf '%s\n' "${EXISTING_CRON}"
+fi
+cat <<'EOF'
 # Homelab Maintenance Automation (Node: node-1)
 30 4 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-1 >> /var/log/homelab-updates.log 2>&1
 15 5 * * 0 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
 45 5 * * * if pct status 900 2>/dev/null | grep -q 'running'; then pct exec 900 -- /root/homelab-iac/scripts/scan-security.sh --discord --report; else /root/homelab-iac/scripts/scan-security.sh --discord --report; fi >> /var/log/homelab-security-audit.log 2>&1
 EOF
+} | crontab -
 CRON_NODE1_EOF
 echo "[+] Crontab installed on node-1 (${NODE1_IP})."
 
@@ -158,17 +179,45 @@ echo "[+] Crontab installed on node-1 (${NODE1_IP})."
 # Daily 04:45 AM update + Monday 05:15 AM rolling reboot
 run_on_node "${NODE2_IP}" "bash -s" <<'CRON_NODE2_EOF'
 # Read current crontab excluding previous homelab maintenance entries
-EXISTING_CRON=$(crontab -l 2>/dev/null | grep -v 'update-cluster-stack\.sh' | grep -v 'scheduled-reboot\.sh' | grep -v '# Homelab Maintenance' || true)
+EXISTING_CRON=$(crontab -l 2>/dev/null | grep -v '^PATH=' | grep -v 'update-cluster-stack\.sh' | grep -v 'scheduled-reboot\.sh' | grep -v '# Homelab Maintenance' | sed '/^$/d' || true)
 
 # Write updated crontab
-cat <<EOF | crontab -
-${EXISTING_CRON}
+{
+printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
+if [ -n "${EXISTING_CRON}" ]; then
+    printf '%s\n' "${EXISTING_CRON}"
+fi
+cat <<'EOF'
 # Homelab Maintenance Automation (Node: node-2)
 45 4 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-2 >> /var/log/homelab-updates.log 2>&1
 15 5 * * 1 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
 EOF
+} | crontab -
 CRON_NODE2_EOF
 echo "[+] Crontab installed on node-2 (${NODE2_IP})."
+
+# Optional Node 3 Crontab Definition
+# Daily 05:00 AM update + Tuesday 05:15 AM rolling reboot
+if [ -n "${NODE3_IP}" ]; then
+    run_on_node "${NODE3_IP}" "bash -s" <<'CRON_NODE3_EOF'
+# Read current crontab excluding previous homelab maintenance entries
+EXISTING_CRON=$(crontab -l 2>/dev/null | grep -v '^PATH=' | grep -v 'update-cluster-stack\.sh' | grep -v 'scheduled-reboot\.sh' | grep -v '# Homelab Maintenance' | sed '/^$/d' || true)
+
+# Write updated crontab
+{
+printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
+if [ -n "${EXISTING_CRON}" ]; then
+    printf '%s\n' "${EXISTING_CRON}"
+fi
+cat <<'EOF'
+# Homelab Maintenance Automation (Node: node-3)
+0 5 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-3 >> /var/log/homelab-updates.log 2>&1
+15 5 * * 2 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
+EOF
+} | crontab -
+CRON_NODE3_EOF
+    echo "[+] Crontab installed on node-3 (${NODE3_IP})."
+fi
 
 # Local Crontab Configuration for CT 900 (Morning SRE at 06:00 AM + Doc-vs-Live Audit at 06:20 AM)
 if command -v crontab >/dev/null 2>&1 && [ -f "${SCRIPT_DIR}/daily-sre-check.sh" ]; then
@@ -181,6 +230,11 @@ ${EXISTING_CT_CRON}
 20 6 * * * /root/homelab-iac/scripts/audit-doc-vs-live.sh >> /var/log/doc-vs-live-audit.log 2>&1
 EOF
     echo "[+] Morning SRE check (06:00) and Doc-vs-Live audit (06:20) crons configured in local crontab."
+fi
+
+# Optional private instance cron & logrotate hook (scripts/instance/)
+if [ -x "${SCRIPT_DIR}/instance/setup-instance-cron.sh" ]; then
+    bash "${SCRIPT_DIR}/instance/setup-instance-cron.sh"
 fi
 
 # ------------------------------------------------------------------------------
@@ -223,10 +277,29 @@ JOURNALD_EOF
 systemctl restart systemd-journald 2>/dev/null || true
 journalctl --vacuum-size=100M --vacuum-time=14d 2>/dev/null || true'
 
+APT_NET_CONF='mkdir -p /etc/apt/apt.conf.d
+{
+    echo "// Managed by homelab-iac (scripts/setup-maintenance-cron.sh)"
+    if ! ip -6 route show default 2>/dev/null | grep -q .; then
+        echo "Acquire::ForceIPv4 \"true\";"
+    fi
+    echo "Acquire::Retries \"3\";"
+    echo "Acquire::http::Timeout \"20\";"
+    echo "Acquire::https::Timeout \"20\";"
+} > /etc/apt/apt.conf.d/99homelab-network
+chmod 644 /etc/apt/apt.conf.d/99homelab-network'
+
 run_on_node "${NODE1_IP}" "${LOGROTATE_CONF}"
 run_on_node "${NODE2_IP}" "${LOGROTATE_CONF}"
 run_on_node "${NODE1_IP}" "${JOURNALD_CONF}"
 run_on_node "${NODE2_IP}" "${JOURNALD_CONF}"
+run_on_node "${NODE1_IP}" "${APT_NET_CONF}"
+run_on_node "${NODE2_IP}" "${APT_NET_CONF}"
+if [ -n "${NODE3_IP}" ]; then
+    run_on_node "${NODE3_IP}" "${LOGROTATE_CONF}"
+    run_on_node "${NODE3_IP}" "${JOURNALD_CONF}"
+    run_on_node "${NODE3_IP}" "${APT_NET_CONF}"
+fi
 
 # Also configure locally on management container if running inside CT 900
 if [ -d /etc/systemd ]; then
@@ -239,7 +312,10 @@ MaxRetentionSec=14day
 SystemMaxFileSize=25M
 JOURNALD_EOF
 fi
-echo "[+] Logrotate & journald size limits deployed on cluster nodes."
+if [ -d /etc/apt/apt.conf.d ]; then
+    bash -c "${APT_NET_CONF}"
+fi
+echo "[+] Logrotate, journald limits, and APT network resilience config deployed on cluster nodes."
 
 # ------------------------------------------------------------------------------
 # 6. Verification & Diagnostics
@@ -255,6 +331,12 @@ echo ""
 echo "[*] Node 2 (node-2 - ${NODE2_IP}) crontab -l:"
 run_on_node "${NODE2_IP}" "crontab -l"
 echo ""
+
+if [ -n "${NODE3_IP}" ]; then
+    echo "[*] Node 3 (node-3 - ${NODE3_IP}) crontab -l:"
+    run_on_node "${NODE3_IP}" "crontab -l"
+    echo ""
+fi
 
 echo "=============================================================================="
 echo "[+] Homelab maintenance cron jobs successfully installed and verified!       "

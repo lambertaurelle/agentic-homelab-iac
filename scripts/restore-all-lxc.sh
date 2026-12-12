@@ -24,6 +24,8 @@ fi
 
 NODE1_IP="${NODE1_IP:-10.0.0.10}"
 NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
+EDGE_NODE_NAME="${EDGE_NODE_NAME:-node-3}"
 BACKUP_STORAGE="${BACKUP_STORAGE:-syno-backup}"
 BACKUP_DIR="${BACKUP_DIR:-/mnt/pve/syno-backup/dump}"
 DEFAULT_ROOTFS_STORAGE="${DEFAULT_ROOTFS_STORAGE:-local-lvm}"
@@ -33,8 +35,10 @@ run_on_node() {
     local node="$1"
     local cmd="$2"
     local target_host="${NODE1_IP}"
-    if [ "${node}" = "node-2" ] || [ "${node}" = "2" ] || [ "${node}" = "${NODE2_IP}" ] || [ "${node}" = "tuxmox" ]; then
+    if [ "${node}" = "node-2" ] || [ "${node}" = "2" ] || [ "${node}" = "${NODE2_IP}" ] || [ "${node}" = "${COMPUTE_NODE_NAME:-node-2}" ]; then
         target_host="${NODE2_IP}"
+    elif [ -n "${NODE3_IP}" ] && { [ "${node}" = "node-3" ] || [ "${node}" = "3" ] || [ "${node}" = "${NODE3_IP}" ] || [ "${node}" = "${EDGE_NODE_NAME}" ]; }; then
+        target_host="${NODE3_IP}"
     fi
 
     if ip addr show 2>/dev/null | grep -q "${target_host}" || [[ "${target_host}" == "localhost" ]] || [[ "${target_host}" == "127.0.0.1" ]]; then
@@ -61,8 +65,10 @@ run_on_master() {
         return 0
     elif ssh -o StrictHostKeyChecking=no -o ConnectTimeout=3 -o BatchMode=yes "root@${NODE1_IP}" "${cmd}" 2>/dev/null; then
         return 0
-    # 3. Fallback to NODE2_IP if node-1 is unreachable
+    # 3. Fallback to NODE2_IP (and optional NODE3_IP) if node-1 is unreachable
     elif ssh -o StrictHostKeyChecking=no -o ConnectTimeout=3 -o BatchMode=yes "root@${NODE2_IP}" "${cmd}" 2>/dev/null; then
+        return 0
+    elif [ -n "${NODE3_IP}" ] && ssh -o StrictHostKeyChecking=no -o ConnectTimeout=3 -o BatchMode=yes "root@${NODE3_IP}" "${cmd}" 2>/dev/null; then
         return 0
     fi
 

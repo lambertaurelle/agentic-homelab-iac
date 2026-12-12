@@ -51,7 +51,7 @@ The recovery procedures in this runbook leverage deterministic container allocat
 All active non-ephemeral containers are backed up daily via Proxmox `vzdump` (uncompressed `.tar` when paired with Restic CDC deduplication, or `zstd` for standalone pools) to the configured backup storage pool (e.g. `syno-backup` or `local-backup` mounted at `/mnt/pve/<storage>/dump`).
 
 ### 1. Discover Available Backups
-From Management Workspace (`mgmt-devops`, CT 900) or either Proxmox hypervisor node (`node-1` / `node-2`):
+From Management Workspace (`mgmt-devops`, CT 900) or any Proxmox hypervisor node (`node-1` / `node-2` / optional `node-3`):
 
 ```bash
 /root/homelab-iac/scripts/restore-all-lxc.sh --list
@@ -60,7 +60,7 @@ From Management Workspace (`mgmt-devops`, CT 900) or either Proxmox hypervisor n
 *Output displays CTID, container name, timestamp, archive size, and filename.*
 
 ### 2. Restore a Single Container
-To restore an individual corrupted container (e.g. CT 501 AdGuard or CT 601 Monitoring):
+To restore an individual corrupted container (e.g. CT 501 AdGuard or CT 510 Cloudflared):
 
 ```bash
 # Interactive mode (prompts for confirmation)
@@ -70,20 +70,22 @@ To restore an individual corrupted container (e.g. CT 501 AdGuard or CT 601 Moni
 /root/homelab-iac/scripts/restore-all-lxc.sh 501 --yes
 
 # Restore to custom storage pool if needed
-/root/homelab-iac/scripts/restore-all-lxc.sh 601 --storage local-lvm --yes
+/root/homelab-iac/scripts/restore-all-lxc.sh 510 --storage local-lvm --yes
 ```
 
 ### 3. Restore All Containers (Cluster-Wide Rapid Recovery)
-To restore all containers across both nodes (Utility Node `node-1` and Compute Node `node-2`) in a single command:
+To restore all containers across cluster nodes (Utility Node `node-1`, Compute Node `node-2`, and optional Edge/AI Node `node-3`) in a single command:
 
 ```bash
 /root/homelab-iac/scripts/restore-all-lxc.sh --all --yes
 ```
 
+> 💡 **Multi-Node VZDump Schedule (`setup-proxmox-nas-backups.sh`)**: Automated daily staggered `vzdump` jobs target all 16 active cluster workloads across `node-1` (`02:30`), `node-2` (`02:55`), and `node-3` (`02:20`) using shared `/etc/pve/vzdump.cron` and `syno-backup` storage activation on all nodes.
+
 ### What the restoration script handles automatically:
 1. Detects whether the container already exists and checks if it is running.
 2. Stops running containers gracefully before restoration.
-3. Automatically routes the `pct restore` command to the correct cluster node (Utility Node `node-1` vs Compute Node `node-2`).
+3. Automatically routes the `pct restore` command to the correct cluster node (Utility Node `node-1`, Compute Node `node-2`, or optional Edge Node `node-3`).
 4. Re-creates the container rootfs, restores all configuration files, and starts the container.
 5. Performs post-restore health verification.
 
@@ -103,21 +105,22 @@ Immediately after container restoration, run the unified security scanner to ver
 
 ## 🏗 Scenario B: Total Bare-Metal Rebuild (IaC + 1Password)
 
-Use this scenario if both hypervisors suffer catastrophic drive failure or the entire cluster is wiped.
+Use this scenario if the hypervisors suffer catastrophic drive failure or the entire cluster is wiped.
 
 ### Step 1: Base Hypervisor Setup & Cluster Initialization
-1. Install Proxmox VE 8.x (Debian 12 Bookworm) on both hardware nodes:
+1. Install Proxmox VE 8.x / 9.x (Debian 12 Bookworm or Debian 13 Trixie) on your hardware nodes:
    - Node 1: Utility Node `node-1` (IP: `10.0.0.10/24`, Gateway: `10.0.0.1`)
    - Node 2: Compute Node `node-2` (IP: `10.0.0.20/24`, Gateway: `10.0.0.1`)
+   - *(Optional)* Node 3: Edge/AI Node `node-3` (IP: `10.0.0.30/24`, Gateway: `10.0.0.1`)
 2. On Node 1 (Utility Node `node-1`), create the Proxmox cluster:
    ```bash
    pvecm create homelab-cluster
    ```
-3. On Node 2 (Compute Node `node-2`), join the cluster:
+3. On Node 2 (and optional Node 3), join the cluster:
    ```bash
    pvecm add 10.0.0.10
    ```
-4. Verify cluster quorum:
+4. Verify cluster quorum (`2/2` in 2-node mode or `3/3` in 3-node mode):
    ```bash
    pvecm status
    ```
@@ -142,7 +145,7 @@ Use this scenario if both hypervisors suffer catastrophic drive failure or the e
    ```bash
    /root/homelab-iac/scripts/bootstrap-secrets.sh
    ```
-   *Generates `tofu/terraform.tfvars`, `stacks/monitoring/.env`, `stacks/offsite-backup/.env`, formats HCL code with `tofu fmt`, and automatically invokes instance hooks if present.*
+   *Generates `tofu/terraform.tfvars`, `stacks/offsite-backup/.env`, formats HCL code with `tofu fmt`, and automatically invokes instance hooks if present.*
 
 ### Step 3: Provision All Containers Declaratively with OpenTofu
 ```bash
@@ -154,7 +157,7 @@ tofu init
 # Review execution plan
 tofu plan
 
-# Deploy all LXC containers across Utility Node (node-1) and Compute Node (node-2)
+# Deploy all LXC containers across Utility Node (node-1), Compute Node (node-2), and optional Edge Node (node-3)
 tofu apply -auto-approve
 ```
 
@@ -168,7 +171,7 @@ tofu apply -auto-approve
 2. **Mount Persistent NAS Shares on Hosts**:
    Ensure `/mnt/nas/data` and `/mnt/nas/photos` are mounted in `/etc/fstab`:
    ```bash
-   # On Utility Node (node-1) & Compute Node (node-2):
+   # On all active cluster nodes (node-1, node-2, and optional node-3):
    mkdir -p /mnt/syno-data /mnt/syno-photos
    echo "10.0.0.4:/volume2/data /mnt/syno-data nfs defaults,_netdev,nofail 0 0" >> /etc/fstab
    echo "10.0.0.4:/volume2/photos /mnt/syno-photos nfs defaults,_netdev,nofail 0 0" >> /etc/fstab
@@ -184,9 +187,6 @@ tofu apply -auto-approve
    # Ingress Tunnels (CT 510 & CT 511)
    pct exec 510 -- bash -c "$(cat /root/homelab-iac/scripts/install-cloudflared.sh)"
    pct exec 511 -- bash -c "$(cat /root/homelab-iac/scripts/install-cloudflared.sh)"
-
-   # Core Monitoring (CT 601)
-   pct exec 601 -- bash -c "$(cat /root/homelab-iac/scripts/bootstrap-docker-host.sh) && cd /opt/monitoring && docker compose up -d"
 
    # Tailscale Subnet Router & SSH Bastion (CT 520, if enabled)
    /root/homelab-iac/scripts/install-tailscale.sh install
@@ -271,44 +271,15 @@ pct exec <CTID> -- bash -c "cd /opt/<app> && docker compose start"
 
 ---
 
-### 3. Core Observability Stack: Uptime Kuma (CT 601 on `node-1`)
-- **Container**: CT 601 (`monitoring` on Utility Node `node-1`)
-- **Docker Compose Dir**: `/opt/monitoring`
-- **Database File**: `/opt/monitoring/data/kuma.db`
+## ⚖️ Corosync Quorum Recovery & Multi-Node Architecture
 
-**Check Database Integrity:**
-```bash
-pct exec 601 -- sqlite3 /opt/monitoring/data/kuma.db "PRAGMA integrity_check;"
-```
+- **3-Node Cluster (`node-1`, `node-2`, `node-3`)**: Maintains native majority quorum (`2 of 3` votes), allowing any single node to reboot or go offline without losing quorum or requiring external QDevice arbitration.
+- **2-Node Cluster (`node-1` and `node-2`)**: Corosync is configured with `two_node: 1`.
 
-**Backup Database & Data Volume:**
-```bash
-pct exec 601 -- bash -c "sqlite3 /opt/monitoring/data/kuma.db '.backup /tmp/kuma_backup.db'"
-pct exec 601 -- tar -czf /tmp/monitoring_data_backup.tar.gz -C /opt/monitoring/data .
-```
-
-**Restore Database:**
-```bash
-# 1. Stop Uptime Kuma container
-pct exec 601 -- bash -c "cd /opt/monitoring && docker compose stop uptime-kuma"
-
-# 2. Restore SQLite database snapshot
-pct exec 601 -- cp /tmp/kuma_backup.db /opt/monitoring/data/kuma.db
-
-# 3. Start Uptime Kuma container
-pct exec 601 -- bash -c "cd /opt/monitoring && docker compose start uptime-kuma"
-```
-
----
-
-## ⚖️ Corosync Quorum Recovery & Two-Node Architecture
-
-In a 2-node Proxmox VE cluster (`node-1` and `node-2`), Corosync is configured with `two_node: 1`.
-
-### 1. Behavior During Cold-Boot or Single-Node Loss
+### 1. Behavior During Cold-Boot or Single-Node Loss (2-Node Mode)
 - Under standard operations with both nodes online, quorum is maintained (`2 of 2 votes`).
 - If one node fails or is powered down, `two_node: 1` allows the surviving node to retain quorum as long as Corosync was already connected prior to the split.
-- **Cold-Boot Single Node Trap**: If a single node is cold-booted alone (e.g. after a total power outage where the peer node does not power up), Corosync does not obtain quorum at boot, resulting in:
+- **Cold-Boot Single Node Trap (or Simultaneous Loss of 2/3 Nodes)**: If a single node is cold-booted alone (e.g. after a total power outage where peer nodes do not power up), Corosync does not obtain quorum at boot, resulting in:
   `cfs-lock error: no quorum!`
   which prevents `pct start`, `pct restore`, or modifications to `/etc/pve/`.
 
@@ -320,8 +291,8 @@ pvecm expected 1
 ```
 Once executed, the Proxmox Cluster Filesystem (`/etc/pve/`) returns to read-write mode, allowing container starts, restorations, and administration to proceed without delay.
 
-### 3. Optional Arbitrator: External QDevice (`corosync-qnetd`)
-For automated 3rd-vote arbitration without manual intervention during single-node cold-boots:
+### 3. Optional Arbitrator: External QDevice (`corosync-qnetd`, 2-Node Mode Only)
+For automated 3rd-vote arbitration in 2-node deployments without manual intervention during single-node cold-boots:
 - A lightweight QDevice (`corosync-qnetd`) can run as an external tie-breaker on a third device (such as a NAS, Raspberry Pi, or external VPS).
 - Configured via:
   ```bash
@@ -331,7 +302,7 @@ For automated 3rd-vote arbitration without manual intervention during single-nod
   # Register from Proxmox node:
   pvecm qdevice setup <arbitrator-ip>
   ```
-- *Operational Recommendation*: In homelab environments prioritizing simplicity and zero external dependencies, manual recovery via `pvecm expected 1` is preferred over introducing runtime coupling to the NAS.
+- *Operational Recommendation*: If a 3rd Proxmox node (`node-3`) is present, native `2/3` quorum eliminates the need for QDevice. In 2-node homelabs prioritizing zero external dependencies, manual recovery via `pvecm expected 1` is preferred.
 
 
 ---
@@ -358,6 +329,7 @@ printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" | sudo tee /etc/resolv.conf
 Even if DNS resolution is completely down, all nodes and services remain accessible via direct IP:
 - **Utility Node (`node-1`) UI**: `https://10.0.0.10:8006/`
 - **Compute Node (`node-2`) UI**: `https://10.0.0.20:8006/`
+- **Edge Node (`node-3`, optional) UI**: `https://10.0.0.30:8006/`
 - **Centralized NAS UI**: `http://10.0.0.4:5000/`
 - **Primary Router UI**: `http://10.0.0.1/`
 

@@ -82,6 +82,7 @@ resource "proxmox_virtual_environment_container" "adguard_primary" {
       device_passthrough,
       features,
       initialization,
+      operating_system,
       tags,
     ]
   }
@@ -165,6 +166,7 @@ resource "proxmox_virtual_environment_container" "adguard_secondary" {
       device_passthrough,
       features,
       initialization,
+      operating_system,
       tags,
     ]
   }

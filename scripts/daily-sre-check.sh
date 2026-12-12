@@ -29,6 +29,7 @@ TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
 NODE1_IP="${NODE1_IP:-10.0.0.10}"
 NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
 NAS_IP="${NAS_IP:-10.0.0.4}"
 SUBNET_PREFIX="${NODE1_IP%.*}"
 DNS1_IP="${ADGUARD_PRIMARY_IP:-${SUBNET_PREFIX}.201}"
@@ -53,8 +54,19 @@ log_info "Vérification du cluster Proxmox VE et du quorum..."
 if ping -c 1 -W 2 "${NODE1_IP}" >/dev/null 2>&1; then
     QUORUM_OUTPUT=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes "root@${NODE1_IP}" "pvecm status 2>/dev/null" || true)
     if echo "${QUORUM_OUTPUT}" | grep -qi "Quorate:\s*Yes"; then
-        log_ok "Cluster Quorum: Quorate (Yes)."
-        METRICS+=("Quorum & Cluster|2/2 nœuds en ligne (Quorate: Yes)")
+        ONLINE_NODES=$(echo "${QUORUM_OUTPUT}" | awk '/^Nodes:/ {print $2}' || true)
+        EXPECTED_NODES=$(echo "${QUORUM_OUTPUT}" | awk '/^Expected votes:/ {print $3}' || true)
+        ONLINE_NODES="${ONLINE_NODES:-2}"
+        EXPECTED_NODES="${EXPECTED_NODES:-${ONLINE_NODES}}"
+        if [ "${EXPECTED_NODES}" -ge 3 ] && echo "${QUORUM_OUTPUT}" | grep -qE '^Flags:.*2Node'; then
+            log_warn "Cluster ${EXPECTED_NODES} nœuds avec drapeau résiduel 2Node dans corosync.conf !"
+        fi
+        if [ "${ONLINE_NODES}" -lt "${EXPECTED_NODES}" ]; then
+            log_warn "Cluster dégradé : ${ONLINE_NODES}/${EXPECTED_NODES} nœuds en ligne (Quorate: Yes)."
+        else
+            log_ok "Cluster Quorum: Quorate (Yes — ${ONLINE_NODES}/${EXPECTED_NODES} nœuds)."
+            METRICS+=("Quorum & Cluster|${ONLINE_NODES}/${EXPECTED_NODES} nœuds en ligne (Quorate: Yes)")
+        fi
     else
         log_err "Perte de quorum détectée sur le cluster Proxmox VE !"
     fi
@@ -64,6 +76,10 @@ fi
 
 if ! ping -c 1 -W 2 "${NODE2_IP}" >/dev/null 2>&1; then
     log_err "Impossible de joindre node-2 (${NODE2_IP}) par ping/SSH."
+fi
+
+if [ -n "${NODE3_IP}" ] && ! ping -c 1 -W 2 "${NODE3_IP}" >/dev/null 2>&1; then
+    log_err "Impossible de joindre node-3 (${NODE3_IP}) par ping/SSH."
 fi
 
 # ------------------------------------------------------------------------------
@@ -90,7 +106,12 @@ check_node_resources() {
 
 NODE1_RES=$(check_node_resources "${NODE1_IP}" "node-1")
 NODE2_RES=$(check_node_resources "${NODE2_IP}" "node-2")
-METRICS+=("Stockage & Mémoire|node-1: ${NODE1_RES} • node-2: ${NODE2_RES}")
+if [ -n "${NODE3_IP}" ]; then
+    NODE3_RES=$(check_node_resources "${NODE3_IP}" "node-3")
+    METRICS+=("Stockage & Mémoire|node-1: ${NODE1_RES} • node-2: ${NODE2_RES} • node-3: ${NODE3_RES}")
+else
+    METRICS+=("Stockage & Mémoire|node-1: ${NODE1_RES} • node-2: ${NODE2_RES}")
+fi
 
 # ------------------------------------------------------------------------------
 # Sonde 3 : Succès Sauvegardes Locales VZDump de 03:00 (< 24h)
@@ -99,24 +120,26 @@ log_info "Vérification des archives VZDump sur le partage NAS..."
 BACKUP_DUMP_DIR="/mnt/pve/syno-backup/dump"
 VZDUMP_COUNT=0
 
-# Exécuté sur node-1 qui monte le partage NFS
+# Exécuté sur node-1 qui monte le partage NFS (seuil dynamique lu depuis /etc/pve/vzdump.cron)
 VZDUMP_AUDIT=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes "root@${NODE1_IP}" "
     if [ -d '${BACKUP_DUMP_DIR}' ]; then
         recent=\$(find '${BACKUP_DUMP_DIR}' -maxdepth 1 -name 'vzdump-lxc-*.tar*' -mtime -1 | wc -l)
-        echo \"OK:\${recent}\"
+        expected=\$(awk '!/^[[:space:]]*#/ && /vzdump / {for(i=1;i<=NF;i++){if(\$i==\"vzdump\"){for(j=i+1;j<=NF && \$j~/^[0-9]+\$/;j++) c++}}} END{print c+0}' /etc/pve/vzdump.cron 2>/dev/null || true)
+        echo \"OK:\${recent}:\${expected:-15}\"
     else
         echo 'NO_MOUNT'
     fi
 " 2>/dev/null || echo "ERR")
 
-MIN_VZDUMP_ARCHIVES="${MIN_VZDUMP_ARCHIVES:-3}"
 if [[ "${VZDUMP_AUDIT}" == OK:* ]]; then
-    VZDUMP_COUNT="${VZDUMP_AUDIT#OK:}"
-    if [ "${VZDUMP_COUNT}" -ge "${MIN_VZDUMP_ARCHIVES}" ]; then
-        log_ok "VZDump: ${VZDUMP_COUNT} archives récentes (<24h) validées sur le NAS."
-        METRICS+=("Sauvegardes Locales|VZDump NAS : ${VZDUMP_COUNT} archives conformes")
+    VZDUMP_COUNT=$(echo "${VZDUMP_AUDIT}" | cut -d: -f2)
+    VZDUMP_EXPECTED=$(echo "${VZDUMP_AUDIT}" | cut -d: -f3)
+    VZDUMP_EXPECTED="${VZDUMP_EXPECTED:-14}"
+    if [ "${VZDUMP_COUNT}" -ge "${VZDUMP_EXPECTED}" ]; then
+        log_ok "VZDump: ${VZDUMP_COUNT}/${VZDUMP_EXPECTED} archives récentes (<24h) validées sur le NAS."
+        METRICS+=("Sauvegardes Locales|VZDump NAS : ${VZDUMP_COUNT}/${VZDUMP_EXPECTED} archives conformes")
     else
-        log_warn "Nombre insuffisant d'archives VZDump récentes (<24h) : ${VZDUMP_COUNT}/${MIN_VZDUMP_ARCHIVES} attendues."
+        log_warn "Nombre insuffisant d'archives VZDump récentes (<24h) : ${VZDUMP_COUNT}/${VZDUMP_EXPECTED} attendues."
     fi
 else
     log_err "Point de montage NAS /mnt/pve/syno-backup/dump inaccessible sur node-1."
@@ -143,20 +166,42 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# Sonde 5 : Absence d'Erreur dans les Logs de Maintenance
+# Sonde 5 : Absence d'Erreur dans les Logs de Maintenance (Dernier Run)
 # ------------------------------------------------------------------------------
-log_info "Vérification des journaux d'updates nocturnes..."
-LOG_ERRORS=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes "root@${NODE1_IP}" "
-    if [ -f /var/log/homelab-updates.log ]; then
-        grep -Ei 'dpkg: error|Sub-process.*returned an error code|Failed to fetch' /var/log/homelab-updates.log | tail -n 3 || true
+log_info "Vérification des journaux d'updates nocturnes des nœuds du cluster..."
+check_node_update_logs() {
+    local node_ip="$1"
+    local node_label="$2"
+    local errs=""
+
+    errs=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes "root@${node_ip}" 'bash -s' <<'REMOTE_EOF' 2>/dev/null || true
+if [ -f /var/log/homelab-updates.log ]; then
+    awk '/HOMELAB AUTOMATED CLUSTER UPDATE ENGINE/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' /var/log/homelab-updates.log \
+        | grep -Ei 'dpkg: error|Sub-process.*returned an error code|Failed to fetch|Cluster updates completed with [1-9][0-9]* error' \
+        | tail -n 3 || true
+fi
+REMOTE_EOF
+)
+    if [ -n "${errs}" ]; then
+        printf '[%s]\n%s\n' "${node_label}" "${errs}"
     fi
-" 2>/dev/null || true)
+}
+
+LOG_ERRORS_N1=$(check_node_update_logs "${NODE1_IP}" "node-1")
+LOG_ERRORS_N2=$(check_node_update_logs "${NODE2_IP}" "node-2")
+LOG_ERRORS_N3=""
+NODES_LABEL="node-1 & node-2"
+if [ -n "${NODE3_IP}" ]; then
+    LOG_ERRORS_N3=$(check_node_update_logs "${NODE3_IP}" "node-3")
+    NODES_LABEL="node-1, node-2 & node-3"
+fi
+LOG_ERRORS=$(printf '%s\n%s\n%s\n' "${LOG_ERRORS_N1}" "${LOG_ERRORS_N2}" "${LOG_ERRORS_N3}" | sed '/^[[:space:]]*$/d')
 
 if [ -n "${LOG_ERRORS}" ]; then
     log_warn "Erreurs relevées dans /var/log/homelab-updates.log : ${LOG_ERRORS}"
 else
-    log_ok "Journaux de mises à jour propres (0 erreur critique)."
-    METRICS+=("Mises à Jour|Updates propres (0 erreur dpkg/apt)")
+    log_ok "Journaux de mises à jour propres sur ${NODES_LABEL} (0 erreur critique)."
+    METRICS+=("Mises à Jour|Updates propres ${NODES_LABEL} (0 erreur dpkg/apt)")
 fi
 
 # ------------------------------------------------------------------------------
@@ -185,7 +230,21 @@ DOCKER_CRASHES_N2=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes "root@${NOD
     done
 ' 2>/dev/null || true)
 
-ALL_CRASHES="${DOCKER_CRASHES}"$'\n'"${DOCKER_CRASHES_N2}"
+DOCKER_CRASHES_N3=""
+if [ -n "${NODE3_IP}" ]; then
+    DOCKER_CRASHES_N3=$(ssh -o StrictHostKeyChecking=no -o BatchMode=yes "root@${NODE3_IP}" '
+        for ctid in $(pct list 2>/dev/null | awk '\''NR>1 && $2=="running" {print $1}'\''); do
+            out=$(pct exec "${ctid}" -- sh -c "command -v docker >/dev/null 2>&1 && docker ps --filter status=restarting --format {{.Names}}" 2>/dev/null || true)
+            if [ -n "${out}" ]; then
+                while IFS= read -r cname; do
+                    [ -n "${cname}" ] && echo "CT ${ctid}: ${cname} (Restarting)"
+                done <<< "${out}"
+            fi
+        done
+    ' 2>/dev/null || true)
+fi
+
+ALL_CRASHES="${DOCKER_CRASHES}"$'\n'"${DOCKER_CRASHES_N2}"$'\n'"${DOCKER_CRASHES_N3}"
 ALL_CRASHES=$(echo "${ALL_CRASHES}" | sed '/^[[:space:]]*$/d')
 
 if [ -n "${ALL_CRASHES}" ]; then
@@ -269,6 +328,15 @@ if [ "${SUBNET_ISO_OK}" = true ] && [ "${DOC_SYNC_OK}" = true ]; then
     METRICS+=("Gouvernance & Doc|Isolation subnet & sync doc conformes")
 fi
 
+# ------------------------------------------------------------------------------
+# Sonde 10 : Sondes d'Instance Privée (Hook optionnel — scripts/instance/)
+# ------------------------------------------------------------------------------
+if [ -r "${SCRIPT_DIR}/instance/daily-sre-instance-probes.sh" ]; then
+    log_info "Exécution des sondes d'instance privées..."
+    # shellcheck disable=SC1091
+    source "${SCRIPT_DIR}/instance/daily-sre-instance-probes.sh"
+fi
+
 echo "=============================================================================="
 
 # ------------------------------------------------------------------------------
@@ -322,7 +390,7 @@ done
 
 TODAY_SRE_DATE="$(date +'%Y-%m-%d')"
 PROMPT="[MORNING SRE ALERT ${TODAY_SRE_DATE}] ${#ISSUES[@]} anomalie(s) détectée(s)
-[PHASE 1 — ANALYSE, RECHERCHE & PLANIFICATION FLASH-READY | Model: \"pro\" | READ-ONLY]
+[PHASE 1 — ANALYSE, RECHERCHE & PLANIFICATION FLASH-READY | Model: \"inherit\" | READ-ONLY]
 
 Le Morning SRE Proactive Agent a détecté ${#ISSUES[@]} anomalie(s) critique(s) sur le homelab lors du contrôle matinal de 06:00 :
 
@@ -331,9 +399,9 @@ ${ANOMALIES_MD}
 Consignes strictes d'orchestration :
 1. En mode strictement lecture seule, inspecte immédiatement les logs, conteneurs et ressources incriminés.
 2. Identifie précisément la cause racine de chaque anomalie (processus bloqué, disque saturé, rupture de lien, etc.).
-3. Rédige un plan de remédiation complet, chirurgical et 'Flash-Ready' dans <artifact-dir>/scratch/plan_draft.md.
-4. Publie <artifact-dir>/implementation_plan.md afin que l'opérateur humain puisse vérifier les commandes de correction et donner son approbation en 1 clic.
-5. N'effectue AUCUNE action mutative sans validation explicite de l'utilisateur."
+3. Fais rédiger par le sous-agent Phase 1 (Model: 'inherit') un plan de remédiation complet, chirurgical et 'Flash-Ready' dans <artifact-dir>/scratch/plan_draft.md.
+4. Publie obligatoirement l'artefact UI commentable <artifact-dir>/implementation_plan.md via la Gate 1 exit_plan_mode (publication seule via write_file avec ArtifactMetadata RequestFeedback:true, UserFacing:true, puis STOP immédiat — ne colle jamais le plan uniquement dans le chat).
+5. N'effectue AUCUNE action mutative (aucune Phase 2) sans validation explicite de l'utilisateur."
 
 log_info "Lancement du CLI Antigravity en mode plan..."
 CONV_ID="session-pending"
@@ -341,17 +409,13 @@ CLI_JSON_OUTPUT=""
 
 if [ -x "${AGY_BIN}" ]; then
     cd "${REPO_ROOT}"
-    # Modèle Antigravity CLI valide (gemini-4-argon-high pour analyse Pro approfondie)
-    AGY_TARGET_MODEL="${ANTIGRAVITY_MODEL:-gemini-4-argon-high}"
-    AGY_PROJECT_ID="${ANTIGRAVITY_PROJECT_ID:-}"
-    AGY_PROJECT_ARGS=()
-    if [ -n "${AGY_PROJECT_ID}" ]; then
-        AGY_PROJECT_ARGS=(--project "${AGY_PROJECT_ID}")
-    fi
+    # Modèle Antigravity CLI valide (gemini-pro-orchestrator-neon / Orchestrator (Neon) pour analyse et planification)
+    AGY_TARGET_MODEL="${ANTIGRAVITY_MODEL:-gemini-pro-orchestrator-neon}"
+    AGY_PROJECT_ID="${ANTIGRAVITY_PROJECT_ID:-0e5ac298-89cd-45fd-9bee-ab188742df9e}"
     CLI_JSON_OUTPUT=$("${AGY_BIN}" \
         --mode plan \
         --model "${AGY_TARGET_MODEL}" \
-        "${AGY_PROJECT_ARGS[@]}" \
+        --project "${AGY_PROJECT_ID}" \
         --dangerously-skip-permissions \
         --output-format json \
         -p "${PROMPT}" 2>&1 || true)
@@ -369,13 +433,8 @@ if [ -x "${AGY_BIN}" ]; then
         log_ok "Session Antigravity créée avec succès. Conversation ID: ${CONV_ID}"
         # Set human-readable title and ensure project_id in conversation_summaries.db
         TODAY_DATE="$(date +'%Y-%m-%d')"
-        if [ -n "${AGY_PROJECT_ID}" ]; then
-            sqlite3 /root/.gemini/antigravity-cli/conversation_summaries.db \
-                "UPDATE conversation_summaries SET title = 'Morning SRE Remediation Plan (${TODAY_DATE})', project_id = '${AGY_PROJECT_ID}' WHERE conversation_id = '${CONV_ID}' AND (title IS NULL OR title = '');" 2>/dev/null || true
-        else
-            sqlite3 /root/.gemini/antigravity-cli/conversation_summaries.db \
-                "UPDATE conversation_summaries SET title = 'Morning SRE Remediation Plan (${TODAY_DATE})' WHERE conversation_id = '${CONV_ID}' AND (title IS NULL OR title = '');" 2>/dev/null || true
-        fi
+        sqlite3 /root/.gemini/antigravity-cli/conversation_summaries.db \
+            "UPDATE conversation_summaries SET title = 'Morning SRE Remediation Plan (${TODAY_DATE})', project_id = '${AGY_PROJECT_ID}' WHERE conversation_id = '${CONV_ID}' AND (title IS NULL OR title = '');" 2>/dev/null || true
         # Expose implementation_plan.md at repository root for instant access
         PLAN_SRC="/root/.gemini/antigravity-cli/brain/${CONV_ID}/implementation_plan.md"
         if [ -f "${PLAN_SRC}" ]; then
@@ -410,9 +469,9 @@ payload = {
         'fields': [
             {'name': 'Anomalies Relevées', 'value': issues_list[:1024], 'inline': False},
             {'name': 'Session Antigravity Créée', 'value': f'```{conv_id}```', 'inline': True},
-            {'name': 'Projet Web UI', 'value': 'mgmt-devops', 'inline': True},
+            {'name': 'Projet Web UI', 'value': 'homelab (mgmt-devops)', 'inline': True},
             {'name': 'Fichier Plan Direct', 'value': '`morning_sre_plan.md` à la racine du dépôt Git', 'inline': False},
-            {'name': 'Action Requise', 'value': 'Ouvrez Antigravity Remote Control Web UI (https://antigravity.google.com) sur `mgmt-devops` pour inspecter et exécuter la remédiation, ou consultez `morning_sre_plan.md`.', 'inline': False}
+            {'name': 'Action Requise', 'value': 'Ouvrez Antigravity Remote Control Web UI (https://antigravity.google.com) dans le projet **homelab** pour inspecter et exécuter la remédiation, ou consultez `morning_sre_plan.md`.', 'inline': False}
         ],
         'footer': {'text': 'Morning Proactive SRE Agent • mgmt-devops (CT 900)'},
         'timestamp': timestamp

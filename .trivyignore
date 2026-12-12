@@ -6,5 +6,5 @@
 # registry defined in .security-exceptions.yaml.
 # ==============================================================================
 
-# EXC-002: Healthchecks handled externally via Uptime Kuma (CT 601) [Target: stacks/* | Exp: 2027-01-01]
+# EXC-002: Healthchecks handled externally via daily-sre-check.sh and Discord alerting [Target: stacks/* | Exp: 2027-12-31]
 AVD-DS-0002

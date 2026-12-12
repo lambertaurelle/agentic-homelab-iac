@@ -9,7 +9,7 @@
     },
     {
       "quadrant": "Q1_direct",
-      "query": "Show me the logs of CT 601 monitoring container and see why Uptime Kuma is down.",
+      "query": "Show me the logs of CT 510 cloudflared container and see why the tunnel is down.",
       "expect": "trigger",
       "split": "val"
     },

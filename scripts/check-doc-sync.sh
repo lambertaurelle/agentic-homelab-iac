@@ -41,7 +41,7 @@ if [ "${MODE}" = "--git-hook" ]; then
         [ -z "$f" ] && continue
         [[ "$f" =~ ^(tofu/instance-|stacks/instance/|scripts/instance/) ]] && TOUCHED_INSTANCE_CODE=true
         [[ "$f" =~ ^docs/instance/ ]] && TOUCHED_INSTANCE_DOC=true
-        [[ "$f" =~ ^(tofu/ct-|stacks/monitoring/|scripts/) && ! "$f" =~ instance ]] && TOUCHED_CORE_CODE=true
+        [[ "$f" =~ ^(tofu/ct-|stacks/offsite-backup/|scripts/) && ! "$f" =~ instance ]] && TOUCHED_CORE_CODE=true
         [[ "$f" =~ ^(docs/[^/]+\.md|README\.md) ]] && TOUCHED_CORE_DOC=true
     done <<< "${CHANGED_FILES}"
 
@@ -67,7 +67,7 @@ fi
 INVENTORY_FILE="${REPO_ROOT}/docs/instance/INVENTORY.md"
 
 if [ ! -f "${INVENTORY_FILE}" ]; then
-    echo "[*] Notice: Instance inventory not present (public core template scope). Skipping instance inventory audit."
+    echo "[i] No instance inventory at ${INVENTORY_FILE} (core-only mode). Skipping instance inventory audit."
     exit 0
 fi
 
@@ -99,6 +99,14 @@ for fname in os.listdir(tofu_dir):
     for m in re.finditer(r'variable\s+"([a-zA-Z0-9_]+)"\s*\{[^}]*default\s*=\s*([0-9]+)', content):
         var_defaults[m.group(1)] = int(m.group(2))
 
+# Parse boolean toggles from terraform.tfvars (e.g. enable_tailscale = false)
+tfvars_bools = {}
+tfvars_path = os.path.join(tofu_dir, "terraform.tfvars")
+if os.path.exists(tfvars_path):
+    with open(tfvars_path, "r", encoding="utf-8") as f:
+        for m in re.finditer(r'^\s*(enable_[a-zA-Z0-9_]+)\s*=\s*(true|false)\b', f.read(), re.M):
+            tfvars_bools[m.group(1)] = (m.group(2) == "true")
+
 # Extract declared containers from tofu
 declared_cts = {}
 for fname in os.listdir(tofu_dir):
@@ -107,6 +115,11 @@ for fname in os.listdir(tofu_dir):
     fpath = os.path.join(tofu_dir, fname)
     with open(fpath, "r", encoding="utf-8") as f:
         content = f.read()
+
+    # Skip opt-in resources explicitly disabled in terraform.tfvars
+    m_cnt = re.search(r'count\s*=\s*var\.(enable_[a-zA-Z0-9_]+)\s*\?\s*1\s*:\s*0', content)
+    if m_cnt and tfvars_bools.get(m_cnt.group(1)) is False:
+        continue
 
     # Find literal vm_id = <number>
     for m in re.finditer(r'vm_id\s*=\s*([0-9]+)', content):

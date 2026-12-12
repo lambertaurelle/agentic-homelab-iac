@@ -86,6 +86,18 @@ variable "compute_node_address" {
   default     = "10.0.0.20"
 }
 
+variable "edge_node_name" {
+  description = "Optional Proxmox node name for edge/AI compute workloads (e.g. node-3)"
+  type        = string
+  default     = ""
+}
+
+variable "edge_node_address" {
+  description = "Optional IP address or hostname of the edge/AI compute node"
+  type        = string
+  default     = ""
+}
+
 variable "app_node_name" {
   description = "Default Proxmox hypervisor node for declarative production workload containers"
   type        = string
@@ -496,106 +508,6 @@ variable "adguard_dns_servers" {
   description = "DNS servers to configure for AdGuard Home LXC containers"
   type        = list(string)
   default     = ["1.1.1.1", "8.8.8.8"]
-}
-
-# ==============================================================================
-# Monitoring (Uptime Kuma) LXC Variables
-# ==============================================================================
-
-variable "monitoring_ct_id" {
-  description = "Container ID for Monitoring LXC (Uptime Kuma)"
-  type        = number
-  default     = 601
-}
-
-variable "monitoring_hostname" {
-  description = "Hostname for Monitoring container"
-  type        = string
-  default     = "monitoring"
-}
-
-variable "monitoring_cores" {
-  description = "Number of CPU cores allocated to Monitoring"
-  type        = number
-  default     = 2
-}
-
-variable "monitoring_memory" {
-  description = "Dedicated RAM (MB) for Monitoring"
-  type        = number
-  default     = 1024
-}
-
-variable "monitoring_swap" {
-  description = "Swap space (MB) for Monitoring"
-  type        = number
-  default     = 512
-}
-
-variable "monitoring_disk_storage" {
-  description = "Storage pool for the root disk"
-  type        = string
-  default     = "local-lvm"
-}
-
-variable "monitoring_disk_size" {
-  description = "Root disk size in GB"
-  type        = number
-  default     = 16
-}
-
-variable "monitoring_template_file_id" {
-  description = "Proxmox OS template file ID (e.g. local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst)"
-  type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
-}
-
-variable "monitoring_network_bridge" {
-  description = "Network bridge interface"
-  type        = string
-  default     = "vmbr0"
-}
-
-variable "monitoring_mac_address" {
-  description = "MAC address for the network interface"
-  type        = string
-  default     = "bc:24:11:00:06:01"
-}
-
-variable "monitoring_ipv4_address" {
-  description = "IPv4 address/CIDR or 'dhcp'"
-  type        = string
-  default     = "dhcp"
-}
-
-variable "monitoring_ipv4_gateway" {
-  description = "IPv4 default gateway (leave null/empty if using DHCP)"
-  type        = string
-  default     = null
-}
-
-variable "monitoring_vlan_id" {
-  description = "VLAN tag for the network interface (null if untagged)"
-  type        = number
-  default     = null
-}
-
-variable "monitoring_ssh_public_keys" {
-  description = "List of SSH public keys to install into /root/.ssh/authorized_keys"
-  type        = list(string)
-  default     = []
-}
-
-variable "monitoring_unprivileged" {
-  description = "Whether LXC is unprivileged. False (privileged) for Docker nesting"
-  type        = bool
-  default     = false
-}
-
-variable "monitoring_tags" {
-  description = "Proxmox tags to apply to the Monitoring container"
-  type        = list(string)
-  default     = ["monitoring", "uptime-kuma", "opentofu"]
 }
 
 # ==============================================================================

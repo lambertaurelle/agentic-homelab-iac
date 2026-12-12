@@ -67,6 +67,7 @@ override.tf.json
 *.tmp
 morning_sre_plan.md
 doc_drift_plan.md
+weekly_audit_plan.md
 
 # ==============================================================================
 # Python Cache & Bytecode

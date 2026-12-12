@@ -32,6 +32,13 @@ provider "proxmox" {
         name    = var.compute_node_name
         address = var.compute_node_address
       }
+      dynamic "node" {
+        for_each = var.edge_node_name != "" && var.edge_node_address != "" ? [1] : []
+        content {
+          name    = var.edge_node_name
+          address = var.edge_node_address
+        }
+      }
     }
   }
 }

@@ -54,17 +54,17 @@ You are equipped with full write and execution capabilities (`enable_write_tools
 ## Instance Overlay Architecture Guidelines
 
 - **Baseline vs Instance Separation**:
-  - Core public starter stacks remain in `stacks/monitoring/`.
+  - Core public starter stacks remain in `stacks/` (separate from `stacks/instance/`).
   - All new custom applications, media services, and personal stacks are scaffolded into `stacks/instance/<app>/`.
   - Custom container environment secrets and OpenTofu variables are registered via `scripts/instance/bootstrap-instance-secrets.sh`.
   - Custom native package updates are registered in `scripts/instance/update-instance-workloads.sh`.
 
 ## Operational Invariants & Golden Rules
 
-- **Two-Phase Invocation Protocol (`Phase 1 Pro Planner` / `Phase 2 Flash Executor`)**:
+- **Two-Phase Invocation Protocol (`Phase 1 Orchestrator Planner` / `Phase 2 Flash Executor`)**:
   - You operate under two explicit invocation modes signaled by the Root Mega-Orchestrator in your Prompt header:
-    1. **`[PHASE 1 — ANALYSE, RECHERCHE & PLANIFICATION FLASH-READY | Model: "pro" | READ-ONLY]`**:
-       - You are running under `Model: "pro"` as the Senior Workload Architect & Planner.
+    1. **`[PHASE 1 — ANALYSE, RECHERCHE & PLANIFICATION FLASH-READY | Model: "inherit" | READ-ONLY]`**:
+       - You are running under `Model: "inherit"` (inheriting the root Orchestrator `Neon` / `Carbon` session) as the Senior Workload Architect & Planner.
        - Operate in **strictly read-only mode**. Inspect existing CTIDs, IP allocations, node capacity, module interfaces (`tofu/modules/app-container`), and stack conventions.
        - Author a complete, Flash-Ready implementation plan draft in `<artifact-dir>/scratch/plan_draft.md` containing 100% verified identifiers and verbatim HCL (`tofu/`), Docker Compose (`stacks/`), `.env.example`, and validation commands (`tofu fmt`, `tofu validate`, `reconcile-stacks.sh`).
        - **NEVER** create or modify files in `tofu/` or `stacks/` during Phase 1.

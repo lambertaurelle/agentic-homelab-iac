@@ -9,13 +9,13 @@ exceptions:
     rule: CKV_DOCKER_2
     target: "stacks/*"
     severity: LOW
-    reason: "Healthchecks handled externally via Uptime Kuma (CT 601)"
-    review_by: "2027-01-01"
+    reason: "Healthchecks and runtime watchdog probes handled externally via daily-sre-check.sh and Discord alerting"
+    review_by: "2027-12-31"
 
   - id: EXC-002
     tool: trivy
     rule: AVD-DS-0002
     target: "stacks/*"
     severity: LOW
-    reason: "Healthchecks handled externally via Uptime Kuma (CT 601)"
-    review_by: "2027-01-01"
+    reason: "Healthchecks and runtime watchdog probes handled externally via daily-sre-check.sh and Discord alerting"
+    review_by: "2027-12-31"

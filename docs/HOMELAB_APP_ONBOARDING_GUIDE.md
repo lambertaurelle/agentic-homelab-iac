@@ -17,7 +17,7 @@ flowchart TD
 
     subgraph ThirdParty ["2. Third-Party Stacks (Scheduled Updates)"]
         TP_Reg["Upstream Docker Registry"] -->|Daily 05:00 AM Cron| TP_Cron["scripts/update-cluster-stack.sh"]
-        TP_Cron --> LiveTP["Target LXC (e.g. Vaultwarden, Paperless, Kuma)"]
+        TP_Cron --> LiveTP["Target LXC (e.g. Vaultwarden, Paperless, Nextcloud)"]
     end
 ```
 
@@ -96,7 +96,7 @@ module "ct_myapp" {
 ```yaml
 services:
   app:
-    image: ghcr.io/lambertaurelle/myapp:${IMAGE_TAG:-latest}
+    image: ghcr.io/<your-github-user>/myapp:${IMAGE_TAG:-latest}
     container_name: myapp
     restart: unless-stopped
     ports:
@@ -183,5 +183,6 @@ jobs:
 3. **Reconcile & Deploy Stack Declaratively**:
    ```bash
    # Converge container state to Git-declared stack definition
+   # (Automatically verifies /mnt/syno-* NFS mountpoints before applying)
    ./scripts/reconcile-stacks.sh --app myapp
    ```

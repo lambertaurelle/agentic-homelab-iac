@@ -13,7 +13,7 @@
 #   3. If any drift/gap is detected (unless --dry-run):
 #      - Creates a persistent, interactive Antigravity Phase 1 session via `agy`
 #      - Restarts `antigravity-cli-daemon.service` so Web UI shows it immediately
-#      - Sends a red Discord embed to #monitoring with the gaps + Conversation ID
+#      - Sends a red Discord embed with the gaps + Conversation ID
 # ==============================================================================
 set -euo pipefail
 
@@ -51,12 +51,8 @@ done
 
 DISCORD_WEBHOOK="${DISCORD_MONITORING_WEBHOOK_URL:-${DISCORD_WEBHOOK_URL:-}}"
 AGY_BIN="/root/.local/bin/agy"
-AGY_TARGET_MODEL="${ANTIGRAVITY_MODEL:-gemini-4-argon-high}"
-AGY_PROJECT_ID="${ANTIGRAVITY_PROJECT_ID:-}"
-AGY_PROJECT_ARGS=()
-if [ -n "${AGY_PROJECT_ID}" ]; then
-    AGY_PROJECT_ARGS=(--project "${AGY_PROJECT_ID}")
-fi
+AGY_TARGET_MODEL="${ANTIGRAVITY_MODEL:-gemini-pro-orchestrator-neon}"
+AGY_PROJECT_ID="${ANTIGRAVITY_PROJECT_ID:-0e5ac298-89cd-45fd-9bee-ab188742df9e}"
 PVE_EXEC="${SCRIPT_DIR}/pve-exec.sh"
 HA_EXEC="${SCRIPT_DIR}/instance/ha-exec.sh"
 HA_API="${SCRIPT_DIR}/instance/ha-api.sh"
@@ -81,6 +77,15 @@ LIVE_LXC_JSON=$(
         python3 - << 'PYPVE'
 import hashlib, json, os, re, subprocess, time
 
+offline_nodes = []
+try:
+    cstatus = subprocess.check_output(['pvesh', 'get', '/cluster/status', '--output-format', 'json'], text=True)
+    for item in json.loads(cstatus):
+        if item.get('type') == 'node' and int(item.get('online', 0)) == 0:
+            offline_nodes.append(item.get('name', 'unknown'))
+except Exception:
+    pass
+
 cts = {}
 res = subprocess.check_output(['pvesh', 'get', '/cluster/resources', '--type', 'vm', '--output-format', 'json'], text=True)
 for item in json.loads(res):
@@ -100,6 +105,7 @@ for item in json.loads(res):
     cts[vmid] = {
         'node': node,
         'status': status,
+        'lock': item.get('lock') or conf.get('lock', ''),
         'hostname': conf.get('hostname', ''),
         'cores': int(conf.get('cores', 0) or 0),
         'memory': int(conf.get('memory', 0) or 0),
@@ -116,9 +122,11 @@ vzdump_compress = ''
 if os.path.exists('/etc/pve/vzdump.cron'):
     with open('/etc/pve/vzdump.cron') as f:
         for line in f:
+            if line.lstrip().startswith('#'):
+                continue
             m = re.search(r'vzdump\s+([0-9 ]+)', line)
             if m:
-                vzdump_cts = m.group(1).split()
+                vzdump_cts.extend(m.group(1).split())
             mc = re.search(r'--compress\s+(\S+)', line)
             if mc:
                 vzdump_compress = mc.group(1)
@@ -150,6 +158,7 @@ if os.path.isfile(sync_yaml):
         synced_targets_sha256 = hashlib.sha256(f.read()).hexdigest()
 
 print(json.dumps({
+    'offline_nodes': sorted(set(offline_nodes)),
     'cts': cts,
     'vzdump_cts': sorted(set(vzdump_cts), key=int),
     'vzdump_compress': vzdump_compress,
@@ -247,14 +256,20 @@ if inv_txt:
             }
 
 # 3b. Compare Live LXCs vs INVENTORY.md, VZDump & RESTORE_RUNBOOK
-excluded_vzdump = set(os.environ.get("DOC_AUDIT_EXCLUDED_CTS", "601 602 901").split())
+excluded_vzdump = {"602", "902"}
 if live_raw and has_instance_docs:
     live = json.loads(live_raw)
+    offline_nodes = set(live.get("offline_nodes", []))
     cts = live.get("cts", {})
     vzdump_cts = set(live.get("vzdump_cts", []))
     recent_dumps = set(live.get("recent_dumps", []))
 
+    for node_name in sorted(offline_nodes):
+        drifts.append(f"Nœud Proxmox '{node_name}' HORS LIGNE (online=0) — les archives VZDump manquantes sur ce nœud découlent de son indisponibilité.")
+
     for ctid, info in sorted(cts.items(), key=lambda x: int(x[0])):
+        if info.get("lock") == "backup" and info.get("node") not in offline_nodes:
+            drifts.append(f"CT {ctid} ({info['hostname']}) sur '{info['node']}' bloqué par un verrou résiduel 'lock: backup' (vérifier snapshot [vzdump] orphelin).")
         if ctid not in inv_rows:
             drifts.append(f"CT {ctid} ({info['hostname']}) présent sur Proxmox ({info['node']}) mais ABSENT de docs/instance/INVENTORY.md.")
         else:
@@ -287,23 +302,12 @@ if live_raw and has_instance_docs:
     # Check CT 602 bind mounts & staged YAML SHA256
     ct602 = cts.get("602", {})
     mps602 = list(ct602.get("mps", {}).values())
-    targets_file = os.path.join(repo_root, "config/instance/backup-targets.yaml")
-    if os.path.exists(targets_file):
-        try:
-            import yaml
-            with open(targets_file) as f:
-                tdata_mps = yaml.safe_load(f) or {}
-            for t in tdata_mps.get("targets", []):
-                if not t.get("enabled", False):
-                    continue
-                src = t.get("source", "")
-                if src.startswith("/mnt/backup-source/") and not any(src in m for m in mps602):
-                    drifts.append(f"CT 602 (offsite-backup) n'a pas le montage {src} requis par backup-targets.yaml.")
-        except Exception as e:
-            drifts.append(f"Erreur lecture config/instance/backup-targets.yaml pour vérification montages CT 602: {e}")
+    if not any("/mnt/backup-source/haos-backup" in m for m in mps602):
+        drifts.append("CT 602 (offsite-backup) n'a pas le montage /mnt/backup-source/haos-backup (mp3).")
     if not any("/mnt/offsite-sync" in m for m in mps602):
         drifts.append("CT 602 (offsite-backup) n'a pas le montage /mnt/offsite-sync (mp4).")
 
+    targets_file = os.path.join(repo_root, "config/instance/backup-targets.yaml")
     synced_sha = live.get("synced_targets_sha256", "")
     if os.path.exists(targets_file):
         with open(targets_file, "rb") as f:
@@ -340,22 +344,15 @@ if dr_txt:
     if re.search(r'restic restore .*--target /mnt/backup-source/', dr_txt):
         drifts.append("docs/DISASTER_RECOVERY.md contient une commande restic restore vers /mnt/backup-source/ (monté en ro=1 dans CT 602).")
 
-# 3e. Check HAOS mounts, snapshot freshness, scheduled backup & docs alignment
+# 3e. Check HAOS mounts, snapshot freshness, 02:00 schedule & docs alignment
 if has_ha and has_instance_docs:
-    expected_ha_mounts = os.environ.get("HAOS_EXPECTED_MOUNTS", "").split()
-    ha_backup_time = os.environ.get("HAOS_BACKUP_HOUR", "02:00")
-    try:
-        ha_bk_hour, ha_bk_min = (int(p) for p in ha_backup_time.split(":")[:2])
-    except ValueError:
-        ha_bk_hour, ha_bk_min = 2, 0
-
     if not ha_mounts_raw:
         drifts.append("HAOS injoignable ou sortie JSON invalide pour 'ha mounts info --raw-json'.")
     else:
         try:
             mdata = json.loads(ha_mounts_raw).get("data", {})
             mount_names = {m.get("name") for m in mdata.get("mounts", []) if m.get("state") == "active"}
-            for expected in expected_ha_mounts:
+            for expected in ("NFSsynology", "frigate"):
                 if expected not in mount_names:
                     drifts.append(f"HAOS : montage Supervisor actif '{expected}' manquant.")
         except Exception as e:
@@ -365,21 +362,19 @@ if has_ha and has_instance_docs:
         try:
             bks = json.loads(ha_backups_raw).get("data", {}).get("backups", [])
             now_utc = datetime.now(timezone.utc)
-            fresh_backup = False
-            primary_ha_mount = expected_ha_mounts[0] if expected_ha_mounts else ""
+            fresh_synology = False
             for b in bks:
                 locs = b.get("locations") or ([b.get("location")] if b.get("location") else [])
-                if primary_ha_mount and primary_ha_mount not in locs:
+                if "NFSsynology" not in locs:
                     continue
                 bdate = b.get("date")
                 if bdate:
                     dt = datetime.fromisoformat(bdate.replace("Z", "+00:00"))
                     if (now_utc - dt).total_seconds() <= 36 * 3600:
-                        fresh_backup = True
+                        fresh_synology = True
                         break
-            if not fresh_backup:
-                loc_hint = f" sur le montage {primary_ha_mount}" if primary_ha_mount else ""
-                drifts.append(f"HAOS : aucun snapshot (<36h) présent{loc_hint}.")
+            if not fresh_synology:
+                drifts.append("HAOS : aucun snapshot (<36h) présent sur le montage NFSsynology.")
         except Exception as e:
             drifts.append(f"HAOS : erreur parsing ha backups list ({e}).")
 
@@ -389,13 +384,13 @@ if has_ha and has_instance_docs:
             if st and st not in ("unknown", "unavailable"):
                 dt = datetime.fromisoformat(st.replace("Z", "+00:00"))
                 local_dt = dt.astimezone(ZoneInfo("Europe/Paris")) if ZoneInfo else dt
-                if (local_dt.hour, local_dt.minute) != (ha_bk_hour, ha_bk_min):
-                    drifts.append(f"HAOS : prochain backup automatique planifié à {local_dt.strftime('%H:%M')} Europe/Paris au lieu de {ha_bk_hour:02d}:{ha_bk_min:02d}.")
+                if (local_dt.hour, local_dt.minute) != (2, 0):
+                    drifts.append(f"HAOS : prochain backup automatique planifié à {local_dt.strftime('%H:%M')} Europe/Paris au lieu de 02:00.")
         except Exception:
             pass
 
-    if ha_doc_txt and f"{ha_bk_hour:02d}:{ha_bk_min:02d}" not in ha_doc_txt:
-        drifts.append(f"docs/instance/HOME_ASSISTANT.md ne mentionne pas la planification backup {ha_bk_hour:02d}:{ha_bk_min:02d}.")
+    if ha_doc_txt and "02:00:00" not in ha_doc_txt:
+        drifts.append("docs/instance/HOME_ASSISTANT.md ne mentionne pas la planification backup 02:00:00.")
     if rest_txt and "HAOS" not in rest_txt:
         drifts.append("docs/instance/RESTORE_RUNBOOK.md ne couvre pas la restauration Bare Metal HAOS.")
 
@@ -452,7 +447,7 @@ fi
 # ------------------------------------------------------------------------------
 # 5. Drift Detected -> Dry-Run Stop OR Spawn Interactive Antigravity + Discord
 # ------------------------------------------------------------------------------
-log_drift "BILAN DOC-VS-LIVE : ${#DRIFT_ITEMS[@]} écart(s) détecté(s) !"
+echo "[-] [doc-audit] [DRIFT] BILAN DOC-VS-LIVE : ${#DRIFT_ITEMS[@]} écart(s) détecté(s) !"
 
 DRIFT_MD=""
 for item in "${DRIFT_ITEMS[@]}"; do
@@ -466,15 +461,15 @@ if [ "${DRY_RUN}" = true ]; then
 fi
 
 PROMPT="[DOC-DRIFT ALERT ${TODAY_DATE}] ${#DRIFT_ITEMS[@]} écart(s) Doc vs Stack Live détecté(s)
-[PHASE 1 — ANALYSE, RECHERCHE & PLANIFICATION FLASH-READY | Model: \"pro\" | READ-ONLY]
+[PHASE 1 — ANALYSE, RECHERCHE & PLANIFICATION FLASH-READY | Model: \"inherit\" | READ-ONLY]
 
 L'audit automatique quotidien (scripts/audit-doc-vs-live.sh) a détecté ${#DRIFT_ITEMS[@]} divergence(s) entre la documentation (inventaire, configuration backups, runbooks de restore) et l'infrastructure en cours d'exécution :
 ${DRIFT_MD}
 
 Consignes strictes :
-1. En mode strictement lecture seule, vérifie l'état réel sur Proxmox, Restic (via inspect-backup.sh) et HAOS.
-2. Prépare un plan Flash-Ready dans <artifact-dir>/scratch/plan_draft.md et publie <artifact-dir>/implementation_plan.md pour mettre à jour fidèlement la documentation et les runbooks de restore (ou corriger la dérive de backup détectée).
-3. Attends ma réponse / validation dans cette conversation avant d'appliquer toute modification."
+1. En mode strictement lecture seule (via sous-agent Phase 1 Model: 'inherit'), vérifie l'état réel sur Proxmox, Restic (via inspect-backup.sh) et HAOS.
+2. Prépare un plan Flash-Ready dans <artifact-dir>/scratch/plan_draft.md, puis publie obligatoirement l'artefact UI commentable <artifact-dir>/implementation_plan.md via la Gate 1 exit_plan_mode (publication seule via write_file avec ArtifactMetadata RequestFeedback:true, UserFacing:true, puis STOP immédiat).
+3. Attends ma réponse / validation sur l'artefact avant d'appliquer toute modification."
 
 CONV_ID="session-pending"
 if [ -x "${AGY_BIN}" ]; then
@@ -482,7 +477,7 @@ if [ -x "${AGY_BIN}" ]; then
     CLI_JSON_OUTPUT=$("${AGY_BIN}" \
         --mode plan \
         --model "${AGY_TARGET_MODEL}" \
-        "${AGY_PROJECT_ARGS[@]}" \
+        --project "${AGY_PROJECT_ID}" \
         --dangerously-skip-permissions \
         --output-format json \
         -p "${PROMPT}" 2>&1 || true)
@@ -520,11 +515,11 @@ payload = {
         "fields": [
             {"name": "Écarts Détectés", "value": drift_list[:1024], "inline": False},
             {"name": "Conversation Antigravity", "value": f"```{conv_id}```", "inline": True},
-            {"name": "Projet Web UI", "value": "mgmt-devops", "inline": True},
+            {"name": "Projet Web UI", "value": "homelab (mgmt-devops)", "inline": True},
             {"name": "Plan Local", "value": "`doc_drift_plan.md` à la racine du dépôt", "inline": False},
-            {"name": "Action Requise", "value": "Ouvrez **https://antigravity.google.com** -> Antigravity Remote Control (`mgmt-devops`), ouvrez cette conversation et répondez pour valider/ajuster la mise à jour.", "inline": False}
+            {"name": "Action Requise", "value": "Ouvrez **https://antigravity.google.com** -> `mgmt-devops` -> projet **homelab**, ouvrez cette conversation et répondez pour valider/ajuster la mise à jour.", "inline": False}
         ],
-        "footer": {"text": "Doc-vs-Live Coherence Auditor • CT 900 • #monitoring"},
+        "footer": {"text": "Doc-vs-Live Coherence Auditor • CT 900"},
         "timestamp": ts
     }]
 }

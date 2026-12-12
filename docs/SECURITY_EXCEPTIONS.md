@@ -32,7 +32,7 @@ graph TD
 
 ### 🏗️ Homelab Container Privilege & Architecture Blueprint
 
-The homelab runs a hybrid multi-node Proxmox VE topology comprising the **Utility Node** (`node-1`), the **Compute Node** (`node-2`), and dedicated management/service LXCs:
+The homelab runs a hybrid multi-node Proxmox VE topology comprising the **Utility Node** (`node-1`), the **Compute Node** (`node-2`), an optional **Edge/AI Node** (`node-3`), and dedicated management/service LXCs:
 
 | CT ID | Host Node | Service / Workload | Privilege Mode | Architecture & Hardware Rationale |
 | :--- | :--- | :--- | :--- | :--- |
@@ -41,7 +41,7 @@ The homelab runs a hybrid multi-node Proxmox VE topology comprising the **Utilit
 | **CT 510** | Utility Node (`node-1`) | `cloudflared` (Primary) | Unprivileged (`unprivileged = true`) | Outbound-only active Cloudflare Zero Trust Tunnel connector. |
 | **CT 511** | Compute Node (`node-2`) | `cloudflared` (Secondary) | Unprivileged (`unprivileged = true`) | Outbound-only standby HA Cloudflare Zero Trust Tunnel connector. |
 | **CT 520** | Utility Node (`node-1`) | `tailscale` | Unprivileged (`unprivileged = true`) | Mesh VPN subnet router & SSH bastion with scoped `/dev/net/tun` character device passthrough (`c 10:200 rwm`). |
-| **CT 601** | Utility Node (`node-1`) | `monitoring` | Privileged (`unprivileged = false`) | Nested Docker running Uptime Kuma monitoring engine (`/opt/monitoring`). |
+| **CT 602** | Utility Node (`node-1`) | `offsite-backup` | Privileged (`unprivileged = false`) | Ephemeral Restic + Rclone offsite backup worker with read-only bind mounts to NAS/VZDump pools. |
 | **CT 900** | Utility Node (`node-1`) | `mgmt-devops` | Unprivileged (`unprivileged = true`) | **Management Workspace** for OpenTofu HCL provisioning, git operations, and administrative toolchains. |
 
 ---
@@ -50,24 +50,24 @@ The homelab runs a hybrid multi-node Proxmox VE topology comprising the **Utilit
 
 | Exception ID | Tool / Check ID | Affected Target / Resource | Severity | Justification & Architectural Constraint | Compensating Mitigating Controls | Owner / Approver | Expiration / Review Cycle |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **EXC-001** | `CKV_DOCKER_2`<br/>`AVD-DS-0002` | `stacks/*/docker-compose.yml` | `LOW` | Third-party container images do not declare native Docker `HEALTHCHECK` directives. | External health monitoring is actively performed by Uptime Kuma (`CT 601` on Utility Node `node-1`) via HTTP/TCP probe checks every 30 seconds with immediate Discord alert dispatches. | DevSecOps Lead | 2027-01-01 (Annual Review) |
-| **EXC-002** | `GITLEAKS_TEMPLATE`<br/>`secrets.env.example` | `secrets.env.example` | `LOW` | Template files contain variable placeholders and synthetic mock keys intended for bootstrapping and 1Password integration. | Git repository enforces strict `.gitignore` patterns preventing actual `secrets.env` and `.env` files from ever entering commit history. Pre-commit Gitleaks hook scans staging index. | DevSecOps Lead | 2027-01-01 (Annual Review) |
+| **EXC-001** | `CKV_DOCKER_2` | `stacks/*/docker-compose.yml` | `LOW` | Third-party container images do not declare native Docker `HEALTHCHECK` directives. | External health & silent-failure monitoring is actively performed by `scripts/daily-sre-check.sh` and automated Discord alert dispatches. | DevSecOps Lead | 2027-12-31 (Annual Review) |
+| **EXC-002** | `AVD-DS-0002` | `stacks/*/docker-compose.yml` | `LOW` | Trivy counterpart to `CKV_DOCKER_2`: upstream Compose services omit embedded `HEALTHCHECK` blocks. | Same active external probes (`daily-sre-check.sh`) + systemd/Docker restart policies and Discord webhook alerting. | DevSecOps Lead | 2027-12-31 (Annual Review) |
 
 ---
 
 ## 🔍 Detailed Exception Technical Analyses
 
-### 1. EXC-001: Missing Container Healthcheck Directives
+### 1. EXC-001 & EXC-002: Missing Container Healthcheck Directives
 - **Check IDs**: `CKV_DOCKER_2`, `AVD-DS-0002`
 - **Severity**: Low
 - **Description**: Docker Compose services omit embedded `healthcheck` blocks in their service definitions.
 - **Architectural Context**: Upstream multi-architecture container images often omit embedded healthchecks or modify internal health checking paths across minor releases.
 - **Compensating Controls**:
-  1. Primary external monitoring by [Uptime Kuma](file:///root/homelab-iac/stacks/monitoring/docker-compose.yml) (`CT 601` on Utility Node `node-1`) executing scheduled HTTP/TCP probes every 30 seconds.
+  1. Active deterministic external monitoring by [`daily-sre-check.sh`](file:///root/homelab-iac/scripts/daily-sre-check.sh) (daily 06:00), optional instance silent-failure probes, and weekly CVE/watchdog sweeps.
   2. Automatic incident webhook notifications dispatched directly to the Homelab Discord Alert Channel via [`setup-discord-alerts.sh`](file:///root/homelab-iac/scripts/setup-discord-alerts.sh).
-  3. Proxmox-level systemd service watchdog and auto-restart policies configured across all LXC hosts.
+  3. Proxmox-level systemd service watchdog and Docker restart policies configured across all LXC hosts.
 
-### 2. EXC-002: Gitleaks Synthetic Secrets Suppression
+### 2. EXC-003: Gitleaks Synthetic Secrets Suppression
 - **Check IDs**: `GITLEAKS_TEMPLATE`, Gitleaks / Secret Scanning
 - **Severity**: Low
 - **Description**: Static analysis scanners flag variable placeholders and dummy credentials in configuration template files.

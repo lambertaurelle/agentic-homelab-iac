@@ -3,7 +3,7 @@
 # ==============================================================================
 
 variable "node_name" {
-  description = "The Proxmox hypervisor node on which to create the container (e.g. node-2 or node-1)"
+  description = "The Proxmox hypervisor node on which to create the container (e.g. node-1, node-2, or node-3)"
   type        = string
   default     = "node-2"
 }
@@ -170,9 +170,13 @@ variable "mount_points" {
 }
 
 variable "device_passthroughs" {
-  description = "Optional host device nodes (e.g. /dev/dri/renderD128) to pass through"
+  description = "Optional host device nodes (e.g. /dev/dri/renderD128, /dev/accel/accel0) to pass through"
   type = list(object({
-    path = string
+    path       = string
+    mode       = optional(string)
+    uid        = optional(number)
+    gid        = optional(number)
+    deny_write = optional(bool)
   }))
   default = []
 }

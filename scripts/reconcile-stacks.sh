@@ -9,22 +9,16 @@
 #   4. Declarative apply: Executes `docker compose up -d --remove-orphans`
 #
 # Usage:
-#   ./scripts/reconcile-stacks.sh --app lecuchon
+#   ./scripts/reconcile-stacks.sh --app custom-api
 #   ./scripts/reconcile-stacks.sh --all
-#   ./scripts/reconcile-stacks.sh --dry-run --app immich
+#   ./scripts/reconcile-stacks.sh --dry-run --app vaultwarden
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# Source shared library if available
-if [ -f "${SCRIPT_DIR}/lib/common.sh" ]; then
-    # shellcheck disable=SC1091
-    . "${SCRIPT_DIR}/lib/common.sh"
-fi
-
-# Source secrets/configuration if present
+# Source secrets/configuration before shared library so node vars propagate cleanly
 if [ -f "${REPO_ROOT}/secrets.env" ]; then
     # shellcheck disable=SC1091
     . "${REPO_ROOT}/secrets.env"
@@ -33,8 +27,15 @@ elif [ -f "${REPO_ROOT}/homelab-secrets.env" ]; then
     . "${REPO_ROOT}/homelab-secrets.env"
 fi
 
+# Source shared library if available
+if [ -f "${SCRIPT_DIR}/lib/common.sh" ]; then
+    # shellcheck disable=SC1091
+    . "${SCRIPT_DIR}/lib/common.sh"
+fi
+
 NODE1_HOST="${NODE1_IP:-10.0.0.10}"
 NODE2_HOST="${NODE2_IP:-10.0.0.20}"
+NODE3_HOST="${NODE3_IP:-}"
 
 TARGET_APP=""
 RECONCILE_ALL=false
@@ -64,10 +65,10 @@ while [[ $# -gt 0 ]]; do
             echo "Usage: $0 [OPTIONS]"
             echo ""
             echo "Options:"
-            echo "  --app <name>             Target specific application stack (e.g. lecuchon, immich)"
+            echo "  --app <name>             Target specific application stack (e.g. custom-api, vaultwarden)"
             echo "  --all                    Reconcile all declared application stacks"
             echo "  --dry-run, -n            Simulate reconciliation without applying changes"
-            echo "  --node <node-1|node-2>   Filter by target Proxmox node (default: all)"
+            echo "  --node <node-1|node-2|node-3>  Filter by target Proxmox node (default: all)"
             echo "  -h, --help               Show this help message"
             exit 0
             ;;
@@ -171,11 +172,6 @@ resolve_stack_metadata() {
     # Core baseline mappings (if not resolved by instance map)
     if [ -z "${ctid}" ]; then
         case "${app}" in
-            monitoring)
-                ctid="601"
-                node_name="node-1"
-                node_ip="${NODE1_HOST}"
-                ;;
             offsite-backup)
                 ctid="602"
                 node_name="node-1"
@@ -204,9 +200,12 @@ resolve_stack_metadata() {
                             else
                                 node_ip="${NODE1_HOST}"
                             fi
-                        elif grep -q 'node-1' "${tf_file}"; then
+                        elif grep -qE 'node-1|utility_node_name' "${tf_file}"; then
                             node_name="node-1"
                             node_ip="${NODE1_HOST}"
+                        elif [ -n "${NODE3_HOST}" ] && grep -qE 'node-3|edge_node_name' "${tf_file}"; then
+                            node_name="node-3"
+                            node_ip="${NODE3_HOST}"
                         else
                             node_name="node-2"
                             node_ip="${NODE2_HOST}"
@@ -265,9 +264,11 @@ reconcile_single_stack() {
     # 4. Ensure destination directory exists inside container
     run_in_ct "${node_ip}" "${ctid}" "mkdir -p /opt/${app}"
 
-    # 4b. Security check: Verify NFS mount if stack mounts /mnt/syno-data or /mnt/syno-photos
+    # 4b. Security check: Verify NFS mount if stack mounts /mnt/syno-*
     if grep -q '/mnt/syno-' "${stack_dir}"/docker-compose*.y*ml 2>/dev/null; then
-        if ! run_in_ct "${node_ip}" "${ctid}" "mountpoint -q /mnt/syno-data || mountpoint -q /mnt/syno-photos"; then
+        local nfs_paths
+        nfs_paths=$(grep -Eo '/mnt/syno-[A-Za-z0-9_./-]+' "${stack_dir}"/docker-compose*.y*ml 2>/dev/null | sort -u | tr '\n' ' ')
+        if ! run_in_ct "${node_ip}" "${ctid}" "ok=false; for p in /mnt/syno-data /mnt/syno-photos ${nfs_paths}; do [ -d \"\$p\" ] && mountpoint -q \"\$p\" && ok=true && break; done; \$ok"; then
             log "[!] ATTENTION: Montage NFS absent dans CT ${ctid}. Arrêt préventif du déploiement de ${app} !"
             return 1
         fi
@@ -336,7 +337,7 @@ if [ "${RECONCILE_ALL}" = true ]; then
         [ -d "$d" ] || continue
         app_name=$(basename "$d")
         # Exclude internal / non-stack folders
-        [[ "$app_name" == "instance" || "$app_name" == "monitoring" && "$d" == *"instance"* ]] && continue
+        [[ "$app_name" == "instance" ]] && continue
         [ -f "${d}docker-compose.yml" ] || [ -f "${d}docker-compose.yaml" ] || continue
 
         reconcile_single_stack "${app_name}" || true

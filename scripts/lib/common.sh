@@ -27,24 +27,29 @@ log_err() {
 # ------------------------------------------------------------------------------
 # Node & IP Resolution
 # ------------------------------------------------------------------------------
-NODE1_IP="${NODE1_IP:-${PROXMOX_NODE_IP:-10.0.0.10}}"
-NODE2_IP="${NODE2_IP:-${TUXMOX_NODE_IP:-10.0.0.20}}"
+NODE1_IP="${NODE1_IP:-10.0.0.10}"
+NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
 UTILITY_NODE_NAME="${UTILITY_NODE_NAME:-node-1}"
 COMPUTE_NODE_NAME="${COMPUTE_NODE_NAME:-node-2}"
+EDGE_NODE_NAME="${EDGE_NODE_NAME:-node-3}"
 
 resolve_node_ip() {
     local target="$1"
     case "${target}" in
-        node-1|"${UTILITY_NODE_NAME}"|proxmox)
+        node-1|"${UTILITY_NODE_NAME}")
             echo "${NODE1_IP}"
             ;;
-        node-2|"${COMPUTE_NODE_NAME}"|tuxmox)
+        node-2|"${COMPUTE_NODE_NAME}")
             echo "${NODE2_IP}"
+            ;;
+        node-3|edge|"${EDGE_NODE_NAME}")
+            echo "${NODE3_IP:-${EDGE_NODE_NAME}}"
             ;;
         *)
             if [[ "${target}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
                 echo "${target}"
-            elif grep -qE "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+[[:space:]]+.*[[:<:]]${target}[[:>:]]" /etc/hosts 2>/dev/null; then
+            elif grep -qE "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+[[:space:]]+([^#]*[[:space:]])?${target}([[:space:]]|$)" /etc/hosts 2>/dev/null; then
                 awk -v h="${target}" '$0 ~ h {print $1; exit}' /etc/hosts
             else
                 echo "${target}"

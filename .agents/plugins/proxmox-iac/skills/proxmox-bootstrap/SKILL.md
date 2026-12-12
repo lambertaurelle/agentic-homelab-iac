@@ -1,6 +1,6 @@
 ---
 name: proxmox-bootstrap
-description: Interactively bootstrap, configure, and provision a new Proxmox homelab cluster from Day-0. Use when the user asks to bootstrap the homelab, initialize the cluster, setup OpenTofu infrastructure, configure baseline secrets, or provision the core baseline services (AdGuard, Cloudflared, Uptime Kuma).
+description: Interactively bootstrap, configure, and provision a new Proxmox homelab cluster from Day-0. Use when the user asks to bootstrap the homelab, initialize the cluster, setup OpenTofu infrastructure, configure baseline secrets, or provision the core baseline services (AdGuard, Cloudflared, Offsite Backup).
 ---
 
 # Proxmox Cluster Bootstrapper
@@ -13,7 +13,7 @@ Use when:
 - Initializing a freshly installed Proxmox cluster or single-node hypervisor;
 - Running initial cluster onboarding after cloning the repository into `mgmt-devops`;
 - Generating `tofu/terraform.tfvars` from `secrets.env` or 1Password;
-- Provisioning the core baseline workloads (AdGuard Home, Cloudflared, Uptime Kuma).
+- Provisioning the core baseline workloads (AdGuard Home, Cloudflared, Tailscale, Offsite Cloud Backup).
 
 Do **not** use for:
 - Day-2 maintenance or rolling reboots (use `proxmox-maintenance`);
@@ -64,7 +64,7 @@ tofu fmt -check
 tofu validate
 tofu plan
 ```
-Present the execution plan to the user showing the baseline resources to be created (CT 501 AdGuard, CT 510 Cloudflared, CT 520 Tailscale [if enabled], CT 601 Monitoring, CT 602 Offsite Backup).
+Present the execution plan to the user showing the baseline resources to be created (CT 501 AdGuard, CT 510 Cloudflared, CT 520 Tailscale [if enabled], CT 602 Offsite Backup).
 
 ### 4. Provision Core Infrastructure
 Apply the declarative configuration:
@@ -82,8 +82,9 @@ Execute post-install configuration scripts:
 # 2. Setup Cloudflare Tunnel connector (if token provided)
 ./scripts/install-cloudflared.sh
 
-# 3. Setup Uptime Kuma & Discord alerts
+# 3. Setup Proxmox Discord alerts & daily SRE probes
 ./scripts/setup-discord-alerts.sh
+./scripts/setup-maintenance-cron.sh
 ```
 
 ## Verification
@@ -92,6 +93,6 @@ Confirm the bootstrap is complete only when:
 - [ ] `tofu validate` returns exit code 0 with no syntax or type errors.
 - [ ] Core containers are running:
   - AdGuard Home (CT 501) responds on port 53 (DNS) and port 3000/80 (Admin UI).
-  - Monitoring / Uptime Kuma (CT 601) responds on port 3001.
+  - Offsite Cloud Backup (CT 602) is provisioned and `daily-sre-check.sh --dry-run` passes.
   - Cloudflared (CT 510) tunnel status is active (if configured).
 - [ ] The user is presented with an interactive summary table of all active endpoints and credentials.

@@ -23,7 +23,7 @@ Do **not** use for:
 ## Execution Environment & Topology Awareness
 > [!IMPORTANT]
 > The agent executes inside the **Management Workspace (`mgmt-devops`, CT 900)**. Proxmox hypervisor commands (`pct`, `pvesm`, etc.) are not present locally.
-> Always route hypervisor commands through [`scripts/pve-exec.sh`](file:///root/homelab-iac/scripts/pve-exec.sh) targeting the appropriate node (`node-1` for utility workloads, `node-2` for compute/application workloads).
+> Always route hypervisor commands through [`scripts/pve-exec.sh`](file:///root/homelab-iac/scripts/pve-exec.sh) targeting the appropriate node (`node-1` for utility workloads, `node-2` for compute/application workloads, `node-3` for optional edge/AI workloads).
 
 ---
 
@@ -32,15 +32,16 @@ Do **not** use for:
 ### 1. Identify Target Workload & Host Node
 Identify the target Container ID (CTID) or application name from the user request or by querying running containers across nodes:
 ```bash
-# List containers on node-1 (Utility Node) and node-2 (Compute Node)
+# List containers on node-1 (Utility Node), node-2 (Compute Node), and optional node-3 (Edge Node)
 ./scripts/pve-exec.sh node-1 pct list 2>/dev/null || true
 ./scripts/pve-exec.sh node-2 pct list 2>/dev/null || true
+./scripts/pve-exec.sh node-3 pct list 2>/dev/null || true
 ```
 
 ### 2. Inspect LXC Container Status & Resources
 Check container lifecycle status, CPU/RAM utilization, and configuration:
 ```bash
-# Check status and configuration of target container on target node (e.g. NODE=node-1, CTID=601)
+# Check status and configuration of target container on target node (e.g. NODE=node-1, CTID=501)
 ./scripts/pve-exec.sh "$NODE" pct status "$CTID"
 ./scripts/pve-exec.sh "$NODE" pct config "$CTID"
 ```

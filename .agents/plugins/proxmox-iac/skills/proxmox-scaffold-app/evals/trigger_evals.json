@@ -87,7 +87,7 @@
     },
     {
       "quadrant": "Q4_sibling",
-      "query": "Show me the logs of CT 601 monitoring container.",
+      "query": "Show me the logs of CT 501 AdGuard container.",
       "expect": "no-trigger",
       "split": "train"
     },

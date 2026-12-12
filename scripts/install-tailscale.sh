@@ -19,8 +19,10 @@ fi
 
 UTILITY_NODE_NAME="${UTILITY_NODE_NAME:-node-1}"
 COMPUTE_NODE_NAME="${COMPUTE_NODE_NAME:-node-2}"
+EDGE_NODE_NAME="${EDGE_NODE_NAME:-node-3}"
 NODE1_IP="${NODE1_IP:-10.0.0.10}"
 NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
 TARGET_NODE="${TARGET_NODE:-${UTILITY_NODE_NAME}}"
 CT_ID="${TAILSCALE_CT_ID:-520}"
 CONTAINER_HOSTNAME="${TAILSCALE_HOSTNAME:-tailscale}"
@@ -90,7 +92,7 @@ find_target_node() {
         return 0
     fi
 
-    local candidate_nodes=("${TARGET_NODE}" "${UTILITY_NODE_NAME}" "${NODE1_IP}" "${COMPUTE_NODE_NAME}" "${NODE2_IP}" "node-1" "node-2")
+    local candidate_nodes=("${TARGET_NODE}" "${UTILITY_NODE_NAME}" "${NODE1_IP}" "${COMPUTE_NODE_NAME}" "${NODE2_IP}" "${EDGE_NODE_NAME}" "${NODE3_IP}" "node-1" "node-2" "node-3")
     for node in "${candidate_nodes[@]}"; do
         [ -z "${node}" ] && continue
         if ssh -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=3 "root@${node}" "pct status ${ctid}" >/dev/null 2>&1; then

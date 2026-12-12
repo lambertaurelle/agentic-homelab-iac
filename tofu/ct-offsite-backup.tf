@@ -81,6 +81,7 @@ resource "proxmox_virtual_environment_container" "offsite_backup" {
       device_passthrough,
       features,
       initialization,
+      operating_system,
       tags,
       started,
     ]

@@ -4,7 +4,7 @@
 # ==============================================================================
 # Slices secrets from secrets.env (or 1Password) into:
 #   1. tofu/terraform.tfvars (Baseline Core Infrastructure)
-#   2. stacks/monitoring/.env
+#   2. stacks/offsite-backup/.env
 #   3. Calls scripts/instance/bootstrap-instance-secrets.sh (if present)
 #
 # Usage:
@@ -120,8 +120,9 @@ set +a
 # ------------------------------------------------------------------------------
 # 2. Defaults & Variable Normalization
 # ------------------------------------------------------------------------------
-NODE1_IP="${NODE1_IP:-${PROXMOX_NODE_IP:-10.0.0.10}}"
-NODE2_IP="${NODE2_IP:-${TUXMOX_NODE_IP:-10.0.0.20}}"
+NODE1_IP="${NODE1_IP:-10.0.0.10}"
+NODE2_IP="${NODE2_IP:-10.0.0.20}"
+NODE3_IP="${NODE3_IP:-}"
 
 ADGUARD_PRIMARY_IP="${ADGUARD_PRIMARY_IP:-10.0.0.201}"
 ADGUARD_SECONDARY_IP="${ADGUARD_SECONDARY_IP:-10.0.0.202}"
@@ -130,6 +131,11 @@ DEFAULT_GATEWAY_IP="${DEFAULT_GATEWAY_IP:-10.0.0.1}"
 
 UTILITY_NODE_NAME="${UTILITY_NODE_NAME:-node-1}"
 COMPUTE_NODE_NAME="${COMPUTE_NODE_NAME:-node-2}"
+if [ -n "${NODE3_IP}" ]; then
+    EDGE_NODE_NAME="${EDGE_NODE_NAME:-node-3}"
+else
+    EDGE_NODE_NAME="${EDGE_NODE_NAME:-}"
+fi
 APP_NODE_NAME="${APP_NODE_NAME:-${COMPUTE_NODE_NAME}}"
 
 PROXMOX_ENDPOINT="${PROXMOX_ENDPOINT:-https://${NODE1_IP}:8006/}"
@@ -141,11 +147,12 @@ if [ -z "${PROXMOX_API_TOKEN:-}" ]; then
 fi
 
 SSH_KEY_MGMT="${SSH_KEY_MGMT:-}"
-SSH_KEY_NODE1="${SSH_KEY_NODE1:-${SSH_KEY_PROXMOX:-}}"
-SSH_KEY_NODE2="${SSH_KEY_NODE2:-${SSH_KEY_TUXMOX:-}}"
+SSH_KEY_NODE1="${SSH_KEY_NODE1:-}"
+SSH_KEY_NODE2="${SSH_KEY_NODE2:-}"
+SSH_KEY_NODE3="${SSH_KEY_NODE3:-}"
 
 if [ -z "${SSH_KEY_MGMT}" ] || [ -z "${SSH_KEY_NODE1}" ] || [ -z "${SSH_KEY_NODE2}" ]; then
-    echo "[-] Error: SSH_KEY_MGMT, SSH_KEY_NODE1 (or SSH_KEY_PROXMOX), and SSH_KEY_NODE2 (or SSH_KEY_TUXMOX) must all be defined." >&2
+    echo "[-] Error: SSH_KEY_MGMT, SSH_KEY_NODE1, and SSH_KEY_NODE2 must all be defined." >&2
     exit 1
 fi
 
@@ -167,12 +174,22 @@ CLOUDFLARED_PRIMARY_HOSTNAME="${CLOUDFLARED_PRIMARY_HOSTNAME:-cloudflared-primar
 CLOUDFLARED_SECONDARY_HOSTNAME="${CLOUDFLARED_SECONDARY_HOSTNAME:-cloudflared-secondary}"
 ADGUARD_PRIMARY_HOSTNAME="${ADGUARD_PRIMARY_HOSTNAME:-adguard-primary}"
 ADGUARD_SECONDARY_HOSTNAME="${ADGUARD_SECONDARY_HOSTNAME:-adguard-secondary}"
-MONITORING_HOSTNAME="${MONITORING_HOSTNAME:-monitoring}"
 TAILSCALE_HOSTNAME="${TAILSCALE_HOSTNAME:-tailscale}"
 ENABLE_TAILSCALE="${ENABLE_TAILSCALE:-false}"
 
-# Build HCL-formatted SSH public keys array
-SSH_KEYS_HCL=$(cat <<SSH_KEYS_EOF
+# Build HCL-formatted SSH public keys array (optional 4th key for node-3)
+if [ -n "${SSH_KEY_NODE3}" ]; then
+    SSH_KEYS_HCL=$(cat <<SSH_KEYS_EOF
+[
+  "${SSH_KEY_MGMT}",
+  "${SSH_KEY_NODE1}",
+  "${SSH_KEY_NODE2}",
+  "${SSH_KEY_NODE3}"
+]
+SSH_KEYS_EOF
+)
+else
+    SSH_KEYS_HCL=$(cat <<SSH_KEYS_EOF
 [
   "${SSH_KEY_MGMT}",
   "${SSH_KEY_NODE1}",
@@ -180,6 +197,7 @@ SSH_KEYS_HCL=$(cat <<SSH_KEYS_EOF
 ]
 SSH_KEYS_EOF
 )
+fi
 
 # ------------------------------------------------------------------------------
 # 3. Generate tofu/terraform.tfvars (Baseline Core)
@@ -203,6 +221,9 @@ utility_node_address = "${NODE1_IP}"
 
 compute_node_name    = "${COMPUTE_NODE_NAME}"
 compute_node_address = "${NODE2_IP}"
+
+edge_node_name       = "${EDGE_NODE_NAME}"
+edge_node_address    = "${NODE3_IP}"
 
 app_node_name        = "${APP_NODE_NAME}"
 
@@ -278,23 +299,6 @@ cloudflared_secondary_ssh_public_keys  = ${SSH_KEYS_HCL}
 cloudflared_secondary_unprivileged     = true
 
 # ==============================================================================
-# Monitoring (Uptime Kuma) LXC Configuration (CT 601 on utility node)
-# ==============================================================================
-monitoring_ct_id            = 601
-monitoring_hostname         = "${MONITORING_HOSTNAME}"
-monitoring_cores            = 2
-monitoring_memory           = 1024
-monitoring_swap             = 512
-monitoring_disk_storage     = "local-lvm"
-monitoring_disk_size        = 16
-monitoring_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
-monitoring_network_bridge   = "vmbr0"
-monitoring_mac_address      = "bc:24:11:00:06:01"
-monitoring_ipv4_address     = "dhcp"
-monitoring_ssh_public_keys  = ${SSH_KEYS_HCL}
-monitoring_unprivileged     = false
-
-# ==============================================================================
 # Offsite Cloud Backup LXC Configuration (CT 602 on utility node)
 # ==============================================================================
 offsite_backup_ct_id            = 602
@@ -336,24 +340,7 @@ TFVARS_EOF
 chmod 600 "${TOFU_TFVARS}"
 
 # ------------------------------------------------------------------------------
-# 4. Generate Core Baseline stacks/monitoring/.env
-# ------------------------------------------------------------------------------
-mkdir -p "${REPO_ROOT}/stacks/monitoring"
-cat <<MONITORING_EOF > "${REPO_ROOT}/stacks/monitoring/.env"
-UPTIME_KUMA_PORT=3001
-UPTIME_KUMA_ADMIN_USER=${UPTIME_KUMA_ADMIN_USER:-admin}
-UPTIME_KUMA_ADMIN_PASS=${UPTIME_KUMA_ADMIN_PASS:-}
-UPTIME_KUMA_ADMIN_HASH=${UPTIME_KUMA_ADMIN_HASH:-}
-UPTIME_KUMA_BASE_URL=${UPTIME_KUMA_BASE_URL:-}
-DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-${DISCORD_MONITORING_WEBHOOK_URL:-}}
-DISCORD_MONITORING_WEBHOOK_URL=${DISCORD_MONITORING_WEBHOOK_URL:-${DISCORD_WEBHOOK_URL:-}}
-DISCORD_SECURITY_WEBHOOK_URL=${DISCORD_SECURITY_WEBHOOK_URL:-${DISCORD_MONITORING_WEBHOOK_URL:-${DISCORD_WEBHOOK_URL:-}}}
-MONITORING_EOF
-chmod 600 "${REPO_ROOT}/stacks/monitoring/.env"
-echo "[+] Sliced baseline .env for stacks/monitoring"
-
-# ------------------------------------------------------------------------------
-# 5. Generate Core Baseline stacks/offsite-backup/.env
+# 4. Generate Core Baseline stacks/offsite-backup/.env
 # ------------------------------------------------------------------------------
 mkdir -p "${REPO_ROOT}/stacks/offsite-backup"
 python3 -c "

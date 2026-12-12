@@ -11,7 +11,7 @@ This document describes how to deploy, configure, and maintain the **Tailscale S
 | **Container ID** | `520` |
 | **Target Node** | `var.utility_node_name` (`node-1`) |
 | **LXC Mode** | Unprivileged (`unprivileged = true`) with `/dev/net/tun` character device passthrough |
-| **OS Template** | Debian 12 (Bookworm) Standard |
+| **OS Template** | Debian 12 / 13 Standard |
 | **Capabilities** | - Subnet Router (advertises LAN subnet e.g. `10.0.0.0/24` or `192.168.0.0/24`)<br>- Tailscale SSH Server (secure, zero-trust SSH access from any device in your Tailnet)<br>- Kernel IP forwarding (IPv4 and IPv6) with UDP GRO network acceleration |
 
 ---
@@ -58,7 +58,7 @@ The script will:
 2. Push the installer payload into CT 520.
 3. Configure `sysctl` for packet forwarding (`net.ipv4.ip_forward = 1` and `net.ipv6.conf.all.forwarding = 1`).
 4. Apply Linux 6.x kernel UDP GRO acceleration (`ethtool -K eth0 rx-udp-gro-forwarding on rx-gro-list off`).
-5. Install the official Debian 12 `tailscale` package and enable the `tailscaled` daemon.
+5. Install the official Debian 12 / 13 `tailscale` package and enable the `tailscaled` daemon.
 6. Register the node with Tailscale and print the browser authorization URL (if `TAILSCALE_AUTH_KEY` is not provided).
 
 ---

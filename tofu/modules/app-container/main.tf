@@ -1,7 +1,7 @@
 # ==============================================================================
 # Declarative Application LXC Container Module
-# Supports Dynamic Node Placement (Compute Node: node-2 vs Utility Node: node-1)
-# Features: Unprivileged LXC (UID shifted), Nesting for Docker, Dual-Tier SSH
+# Supports Dynamic Node Placement (node-1 Utility / node-2 Compute / node-3 Edge)
+# Features: Unprivileged or Privileged LXC, Dynamic Nesting, Device Passthrough
 # ==============================================================================
 
 resource "proxmox_virtual_environment_container" "app" {
@@ -20,8 +20,13 @@ resource "proxmox_virtual_environment_container" "app" {
     up_delay = var.startup_up_delay
   }
 
-  features {
-    nesting = var.nesting
+  # Proxmox API Token forbids setting features.nesting on privileged LXCs (unprivileged = false);
+  # emit the features block only for unprivileged containers (applied post-create for privileged).
+  dynamic "features" {
+    for_each = var.unprivileged && var.nesting ? [1] : []
+    content {
+      nesting = var.nesting
+    }
   }
 
   cpu {
@@ -85,7 +90,11 @@ resource "proxmox_virtual_environment_container" "app" {
   dynamic "device_passthrough" {
     for_each = var.device_passthroughs
     content {
-      path = device_passthrough.value.path
+      path       = device_passthrough.value.path
+      mode       = device_passthrough.value.mode
+      uid        = device_passthrough.value.uid
+      gid        = device_passthrough.value.gid
+      deny_write = device_passthrough.value.deny_write
     }
   }
 
@@ -96,6 +105,7 @@ resource "proxmox_virtual_environment_container" "app" {
       device_passthrough,
       features,
       initialization,
+      operating_system,
       tags,
       started,
     ]
