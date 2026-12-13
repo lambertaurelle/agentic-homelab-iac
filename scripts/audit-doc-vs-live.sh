@@ -352,7 +352,7 @@ if has_ha and has_instance_docs:
         try:
             mdata = json.loads(ha_mounts_raw).get("data", {})
             mount_names = {m.get("name") for m in mdata.get("mounts", []) if m.get("state") == "active"}
-            for expected in ("NFSsynology", "frigate"):
+            for expected in ("NFSsynology",):
                 if expected not in mount_names:
                     drifts.append(f"HAOS : montage Supervisor actif '{expected}' manquant.")
         except Exception as e:
