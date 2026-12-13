@@ -24,6 +24,10 @@ resource "proxmox_virtual_environment_container" "cloudflared_primary" {
     up_delay = 5
   }
 
+  features {
+    nesting = true
+  }
+
   cpu {
     architecture = "amd64"
     cores        = var.cloudflared_primary_cores
@@ -97,6 +101,10 @@ resource "proxmox_virtual_environment_container" "cloudflared_secondary" {
   startup {
     order    = 2
     up_delay = 5
+  }
+
+  features {
+    nesting = true
   }
 
   cpu {

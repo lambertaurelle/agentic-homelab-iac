@@ -300,7 +300,7 @@ resource "proxmox_virtual_environment_container" "example" {
 
   operating_system {
     # Debian 12 (Bookworm) or Debian 13 (Trixie) standard template
-    template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+    template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
     type             = "debian"
   }
 
