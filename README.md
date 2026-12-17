@@ -235,9 +235,12 @@ gitGraph
 ```tree
 agentic-homelab-iac/
 ├── .agents/
+│   ├── hooks.json                  # Deterministic PreToolUse safety & PreInvocation context firewall hooks
+│   ├── rules/                      # Modular glob-triggered rules (OpenTofu, Docker stacks)
 │   ├── agents/                     # Specialized Custom Agents
 │   │   ├── proxmox-ops.md          # SRE & Cluster Operations Agent (@proxmox-ops)
-│   │   └── workload-architect.md   # Application Architect Agent (@workload-architect)
+│   │   ├── workload-architect.md   # Application Architect Agent (@workload-architect)
+│   │   └── infra-auditor.md        # Read-only independent post-change auditor (@infra-auditor)
 │   └── plugins/
 │       ├── meta-skills/            # Plugin for authoring & grading skills (skill-creator, skill-evaluator)
 │       └── proxmox-iac/            # Proxmox homelab skills plugin
@@ -267,6 +270,8 @@ agentic-homelab-iac/
 │   ├── TAILSCALE.md                # Tailscale Subnet Router & SSH Bastion guide (CT 520)
 │   └── instance/                   # Private instance overlay (topology, hardware, inventory, AGENTS.md)
 ├── scripts/
+│   ├── agent-context-firewall.sh   # Antigravity PreInvocation anti-context-rot telemetry hook
+│   ├── agent-safety-hook.sh        # Antigravity PreToolUse deterministic safety gate
 │   ├── audit-doc-vs-live.sh        # Read-only doc-vs-live coherence auditor
 │   ├── bootstrap-docker-host.sh    # Day-0 Docker installer inside LXC
 │   ├── bootstrap-secrets.sh        # Generates terraform.tfvars from secrets.env

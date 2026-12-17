@@ -1,6 +1,7 @@
 ---
 name: skill-creator
 description: Creates, audits, and improves Agent Skills (SKILL.md) for Antigravity, Gemini CLI, and any agentskills.io-compatible agent. Use when the user wants to author a new skill, scaffold a SKILL.md, fix a skill that never triggers, review or harden an existing skill, or turn a repetitive workflow into a reusable skill.
+disable-model-invocation: true
 ---
 
 # Skill Creator

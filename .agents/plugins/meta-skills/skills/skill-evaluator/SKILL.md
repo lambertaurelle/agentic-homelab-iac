@@ -1,6 +1,7 @@
 ---
 name: skill-evaluator
 description: Evaluates and scores an existing Agent Skill against the agentskills.io spec and authoring best practices, then reports a grade and ranked fixes. Use when the user asks to review, audit, grade, lint, or quality-check a skill, find out why a skill doesn't trigger, or decide whether a skill is ready to ship. Input is a path to a skill directory or a standalone .md file.
+disable-model-invocation: true
 ---
 
 # Skill Evaluator

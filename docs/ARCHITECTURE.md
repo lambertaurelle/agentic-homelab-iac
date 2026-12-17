@@ -154,7 +154,8 @@ graph TD
 1. **Layer 1: Secret Exfiltration Gate**: 1Password CLI (`op`), Gitleaks, `.gitignore`, and GitHub Secret Push Protection guarantee zero credentials enter git.
 2. **Layer 2: IaC SAST & Static Policy**: Checkov (`.checkov.yaml`) audits OpenTofu HCL and Docker Compose YAML against CIS benchmarks.
 3. **Layer 3: Dependency SCA**: Trivy (`.trivy.yaml`) scans packages and container layers for known CVEs.
-4. **Layer 4: Code Hygiene**: ShellCheck, `tofu fmt`, and `tofu validate` ensure script robustness and schema validity.
+4. **Layer 4: Code Hygiene & Doc Sync**: ShellCheck, `tofu fmt`, `tofu validate`, `check-subnet-isolation.sh`, and `check-doc-sync.sh` run automatically on every commit via `.pre-commit-config.yaml`.
+5. **Layer 5: Deterministic Agent Runtime Guardrails**: Antigravity lifecycle hooks (`.agents/hooks.json`) enforce zero-token safety boundaries (`scripts/agent-safety-hook.sh` on `PreToolUse`) and adaptive anti-context-rot telemetry (`scripts/agent-context-firewall.sh` on `PreInvocation`).
 
 ---
 

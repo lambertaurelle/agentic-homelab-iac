@@ -89,3 +89,27 @@ repos:
           - --config-file
           - .checkov.yaml
         verbose: true
+
+  # ----------------------------------------------------------------------------
+  # 6. Local Homelab Governance Gates (Subnet Isolation & Doc Synchronization)
+  # ----------------------------------------------------------------------------
+  - repo: local
+    hooks:
+      - id: check-subnet-isolation
+        name: Bidirectional Subnet Isolation Guard
+        entry: ./scripts/check-subnet-isolation.sh
+        language: script
+        pass_filenames: false
+        always_run: true
+      - id: check-doc-sync-hook
+        name: Code-to-Doc Change Alignment Gate
+        entry: ./scripts/check-doc-sync.sh --git-hook
+        language: script
+        pass_filenames: false
+        always_run: true
+      - id: check-doc-sync-audit
+        name: Structural OpenTofu vs Inventory Audit
+        entry: ./scripts/check-doc-sync.sh --audit
+        language: script
+        pass_filenames: false
+        always_run: true

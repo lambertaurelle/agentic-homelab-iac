@@ -1,0 +1,25 @@
+{
+  "homelab-safety-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "../scripts/agent-safety-hook.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "homelab-context-firewall": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "../scripts/agent-context-firewall.sh",
+        "timeout": 5
+      }
+    ]
+  }
+}
