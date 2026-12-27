@@ -12,7 +12,7 @@
 #        0 5 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-3 >> /var/log/homelab-updates.log 2>&1
 #
 #   2. Daily security audit cron job (05:45 AM daily) on node-1:
-#      45 5 * * * if pct status 900 2>/dev/null | grep -q 'running'; then pct exec 900 -- /root/homelab-iac/scripts/scan-security.sh --discord --report; else /root/homelab-iac/scripts/scan-security.sh --discord --report; fi >> /var/log/homelab-security-audit.log 2>&1
+#      45 5 * * * if pct status 900 2>/dev/null | grep -q 'running'; then pct exec 900 -- /root/homelab-iac/scripts/scan-security.sh --discord-on-fail --report; else /root/homelab-iac/scripts/scan-security.sh --discord-on-fail --report; fi >> /var/log/homelab-security-audit.log 2>&1
 #
 #   3. Weekly rolling reboot cron jobs (05:15 AM):
 #      - node-1: Sunday 05:15 AM
@@ -169,7 +169,7 @@ cat <<'EOF'
 # Homelab Maintenance Automation (Node: node-1)
 30 4 * * * /root/homelab-iac/scripts/update-cluster-stack.sh --node node-1 >> /var/log/homelab-updates.log 2>&1
 15 5 * * 0 /root/homelab-iac/scripts/scheduled-reboot.sh >> /var/log/homelab-reboot.log 2>&1
-45 5 * * * if pct status 900 2>/dev/null | grep -q 'running'; then pct exec 900 -- /root/homelab-iac/scripts/scan-security.sh --discord --report; else /root/homelab-iac/scripts/scan-security.sh --discord --report; fi >> /var/log/homelab-security-audit.log 2>&1
+45 5 * * * if pct status 900 2>/dev/null | grep -q 'running'; then pct exec 900 -- /root/homelab-iac/scripts/scan-security.sh --discord-on-fail --report; else /root/homelab-iac/scripts/scan-security.sh --discord-on-fail --report; fi >> /var/log/homelab-security-audit.log 2>&1
 EOF
 } | crontab -
 CRON_NODE1_EOF

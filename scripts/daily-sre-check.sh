@@ -34,6 +34,22 @@ NAS_IP="${NAS_IP:-10.0.0.4}"
 SUBNET_PREFIX="${NODE1_IP%.*}"
 DNS1_IP="${ADGUARD_PRIMARY_IP:-${SUBNET_PREFIX}.201}"
 DNS2_IP="${ADGUARD_SECONDARY_IP:-${SUBNET_PREFIX}.202}"
+DRY_RUN=false
+
+for arg in "$@"; do
+    case "${arg}" in
+        --dry-run) DRY_RUN=true ;;
+        -h|--help)
+            echo "Usage: $0 [--dry-run]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: ${arg}" >&2
+            echo "Usage: $0 [--dry-run]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 ISSUES=()
 METRICS=()
@@ -329,6 +345,72 @@ if [ "${SUBNET_ISO_OK}" = true ] && [ "${DOC_SYNC_OK}" = true ]; then
 fi
 
 # ------------------------------------------------------------------------------
+# Sonde 9B : Audit Sécurité Nocturne (scan-security.sh --discord-on-fail)
+# ------------------------------------------------------------------------------
+check_security_scan_status() {
+    local status_file="${SECURITY_STATUS_FILE:-}"
+    if [ -z "${status_file}" ]; then
+        if [ -f "/var/log/homelab-security-scan.json" ] || [ -w "/var/log" ]; then
+            status_file="/var/log/homelab-security-scan.json"
+        else
+            status_file="/tmp/homelab-security-scan.json"
+        fi
+    fi
+
+    log_info "Vérification du statut de l'audit sécurité nocturne (${status_file})..."
+    if [ ! -f "${status_file}" ]; then
+        log_warn "Statut de l'audit sécurité nocturne introuvable (${status_file})."
+        return 0
+    fi
+
+    local sec_res
+    sec_res=$(python3 - "${status_file}" <<'PYEOF'
+import json, sys, time
+
+path = sys.argv[1]
+try:
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+except Exception as exc:
+    print(f"ERR|Statut audit sécurité illisible ({path}: {exc}).")
+    sys.exit(0)
+
+status = str(data.get("status", "")).upper()
+try:
+    failures = int(data.get("failures", 0))
+    epoch = int(data.get("epoch", 0))
+except Exception:
+    print(f"ERR|Champs failures/epoch invalides dans {path}.")
+    sys.exit(0)
+
+if epoch <= 0:
+    print(f"ERR|Horodatage epoch manquant dans {path}.")
+    sys.exit(0)
+
+age_h = (time.time() - epoch) / 3600.0
+if status != "PASSED" or failures > 0:
+    print(f"ERR|Audit sécurité nocturne EN ÉCHEC (status={status or 'UNKNOWN'}, failures={failures}, âge={age_h:.1f}h).")
+elif age_h >= 26.0:
+    print(f"WARN|Audit sécurité nocturne obsolète (âge={age_h:.1f}h >= 26h).")
+else:
+    print(f"OK|Scan PASSED (0 fail, il y a {age_h:.1f}h)")
+PYEOF
+    )
+    local sec_lvl="${sec_res%%|*}"
+    local sec_msg="${sec_res#*|}"
+    case "${sec_lvl}" in
+        OK)
+            log_ok "Sécurité & DevSecOps : ${sec_msg}"
+            METRICS+=("Sécurité & DevSecOps|${sec_msg}")
+            ;;
+        WARN) log_warn "${sec_msg}" ;;
+        *)    log_err "${sec_msg}" ;;
+    esac
+}
+
+check_security_scan_status
+
+# ------------------------------------------------------------------------------
 # Sonde 10 : Sondes d'Instance Privée (Hook optionnel — scripts/instance/)
 # ------------------------------------------------------------------------------
 if [ -r "${SCRIPT_DIR}/instance/daily-sre-instance-probes.sh" ]; then
@@ -343,11 +425,11 @@ echo "==========================================================================
 # ÉTAPE 2A : Scénario Nominal (100% RAS — Zéro Jeton LLM Consommé)
 # ------------------------------------------------------------------------------
 if [ "${#ISSUES[@]}" -eq 0 ]; then
-    log_ok "BILAN SRE : 100% RAS ! Envoi du compte-rendu Discord vert..."
+    log_ok "BILAN SRE : 100% RAS ! Préparation du compte-rendu quotidien consolidé..."
 
-    if [ -n "${DISCORD_WEBHOOK}" ]; then
-        python3 -c "
-import json, sys, urllib.request
+    METRICS_JSON=$(python3 -c "import json, sys; print(json.dumps(sys.argv[1:]))" "${METRICS[@]}")
+    EMBED_PAYLOAD=$(python3 - "${METRICS_JSON}" "${TIMESTAMP}" <<'PYEOF'
+import json, sys
 
 metrics = json.loads(sys.argv[1])
 fields = []
@@ -357,21 +439,35 @@ for m in metrics:
 
 payload = {
     'embeds': [{
-        'title': '✅ Homelab Morning SRE Check — 100% RAS',
-        'description': 'Tous les systèmes, sauvegardes, conteneurs, DNS et états déclaratifs ont été audités avec succès.',
-        'color': 3066993, # Vert #2ECC71
+        'title': '✅ Homelab Daily Consolidated Summary — All Checks Passed',
+        'description': 'Synthèse quotidienne consolidée : Cluster & Quorum, Sauvegardes (NAS VZDump & Offsite Cloud), Audit Sécurité nocturne, Conteneurs, DNS & État OpenTofu conformes (0 anomalie).',
+        'color': 3066993,
         'fields': fields,
         'footer': {'text': 'Morning Proactive SRE Agent • mgmt-devops (CT 900) • 0 token LLM'},
         'timestamp': sys.argv[2]
     }]
 }
+print(json.dumps(payload))
+PYEOF
+    )
 
-req = urllib.request.Request(sys.argv[3], data=json.dumps(payload).encode('utf-8'), headers={'Content-Type': 'application/json', 'User-Agent': 'Homelab-SRE-Agent/1.0'})
+    if [ "${DRY_RUN}" = true ]; then
+        echo "[DRY-RUN] Consolidated Green Discord Payload:"
+        echo "${EMBED_PAYLOAD}"
+    elif [ -n "${DISCORD_WEBHOOK}" ]; then
+        python3 - "${EMBED_PAYLOAD}" "${DISCORD_WEBHOOK}" <<'PYEOF'
+import sys, urllib.request
+
+req = urllib.request.Request(
+    sys.argv[2],
+    data=sys.argv[1].encode('utf-8'),
+    headers={'Content-Type': 'application/json', 'User-Agent': 'Homelab-SRE-Agent/1.0'}
+)
 try:
     urllib.request.urlopen(req)
 except Exception as e:
     print(f'Discord delivery error: {e}', file=sys.stderr)
-" "$(python3 -c "import json, sys; print(json.dumps(sys.argv[1:]))" "${METRICS[@]}")" "${TIMESTAMP}" "${DISCORD_WEBHOOK}"
+PYEOF
     fi
 
     log_ok "Vérification matinale achevée avec succès (0 anomalie)."
@@ -381,12 +477,19 @@ fi
 # ------------------------------------------------------------------------------
 # ÉTAPE 2B : Scénario d'Anomalie (Auto-Spawn Antigravity Session + Alerte Rouge)
 # ------------------------------------------------------------------------------
-log_info "BILAN SRE : ${#ISSUES[@]} anomalie(s) détectée(s) ! Instanciation de l'agent Antigravity..."
+log_info "BILAN SRE : ${#ISSUES[@]} anomalie(s) détectée(s) !"
 
 ANOMALIES_MD=""
 for issue in "${ISSUES[@]}"; do
     ANOMALIES_MD+=$'\n'"- ${issue}"
 done
+
+if [ "${DRY_RUN}" = true ]; then
+    echo "[DRY-RUN] Anomalies detected (${#ISSUES[@]}); skipping Antigravity spawn & Discord alert:${ANOMALIES_MD}"
+    exit 1
+fi
+
+log_info "Instanciation de l'agent Antigravity..."
 
 TODAY_SRE_DATE="$(date +'%Y-%m-%d')"
 PROMPT="[MORNING SRE ALERT ${TODAY_SRE_DATE}] ${#ISSUES[@]} anomalie(s) détectée(s)
