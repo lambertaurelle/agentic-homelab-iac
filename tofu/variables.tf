@@ -153,7 +153,7 @@ variable "cloudflared_primary_disk_size" {
 variable "cloudflared_primary_template_file_id" {
   description = "Proxmox OS template file ID"
   type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 }
 
 variable "cloudflared_primary_network_bridge" {
@@ -253,7 +253,7 @@ variable "cloudflared_secondary_disk_size" {
 variable "cloudflared_secondary_template_file_id" {
   description = "Proxmox OS template file ID"
   type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 }
 
 variable "cloudflared_secondary_network_bridge" {
@@ -353,7 +353,7 @@ variable "adguard_primary_disk_size" {
 variable "adguard_primary_template_file_id" {
   description = "Proxmox OS template file ID"
   type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 }
 
 variable "adguard_primary_network_bridge" {
@@ -453,7 +453,7 @@ variable "adguard_secondary_disk_size" {
 variable "adguard_secondary_template_file_id" {
   description = "Proxmox OS template file ID"
   type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 }
 
 variable "adguard_secondary_network_bridge" {
@@ -569,7 +569,7 @@ variable "offsite_backup_disk_size" {
 variable "offsite_backup_template_file_id" {
   description = "Proxmox OS template file ID for offsite backup container"
   type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 }
 
 variable "offsite_backup_network_bridge" {

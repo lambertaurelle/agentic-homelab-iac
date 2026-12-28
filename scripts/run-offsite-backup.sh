@@ -21,13 +21,16 @@ START_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
 EPHEMERAL_MODE=false
 DRY_RUN=false
+NOTIFY_SUCCESS_OVERRIDE=""
 
 for arg in "$@"; do
     case "${arg}" in
         --ephemeral) EPHEMERAL_MODE=true ;;
         --dry-run) DRY_RUN=true ;;
+        --notify-success) NOTIFY_SUCCESS_OVERRIDE=true ;;
+        --quiet-on-success) NOTIFY_SUCCESS_OVERRIDE=false ;;
         -h|--help)
-            echo "Usage: $0 [--ephemeral] [--dry-run]"
+            echo "Usage: $0 [--ephemeral] [--dry-run] [--notify-success|--quiet-on-success]"
             exit 0
             ;;
     esac
@@ -83,11 +86,13 @@ trap cleanup_and_exit EXIT INT TERM
 export HOME="${HOME:-/root}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 
-ENV_FILE="/etc/offsite-backup/backup.env"
-if [ ! -f "${ENV_FILE}" ] && [ -f "${REPO_ROOT}/stacks/offsite-backup/.env" ]; then
-    ENV_FILE="${REPO_ROOT}/stacks/offsite-backup/.env"
-elif [ ! -f "${ENV_FILE}" ] && [ -f "${REPO_ROOT}/homelab-secrets.env" ]; then
-    ENV_FILE="${REPO_ROOT}/homelab-secrets.env"
+ENV_FILE="${OFFSITE_ENV_FILE:-/etc/offsite-backup/backup.env}"
+if [ -z "${OFFSITE_ENV_FILE:-}" ]; then
+    if [ ! -f "${ENV_FILE}" ] && [ -f "${REPO_ROOT}/stacks/offsite-backup/.env" ]; then
+        ENV_FILE="${REPO_ROOT}/stacks/offsite-backup/.env"
+    elif [ ! -f "${ENV_FILE}" ] && [ -f "${REPO_ROOT}/homelab-secrets.env" ]; then
+        ENV_FILE="${REPO_ROOT}/homelab-secrets.env"
+    fi
 fi
 
 if [ -f "${ENV_FILE}" ]; then
@@ -111,6 +116,10 @@ OFFSITE_BACKUP_UPLOAD_LIMIT_KB="${OFFSITE_BACKUP_UPLOAD_LIMIT_KB:-0}"
 WARN_THRESHOLD="${OFFSITE_BACKUP_QUOTA_WARN_PERCENT:-85}"
 CRIT_THRESHOLD="${OFFSITE_BACKUP_QUOTA_CRIT_PERCENT:-95}"
 DISCORD_WEBHOOK="${DISCORD_MONITORING_WEBHOOK_URL:-${DISCORD_WEBHOOK_URL:-}}"
+OFFSITE_NOTIFY_ON_SUCCESS="${OFFSITE_NOTIFY_ON_SUCCESS:-false}"
+if [ -n "${NOTIFY_SUCCESS_OVERRIDE}" ]; then
+    OFFSITE_NOTIFY_ON_SUCCESS="${NOTIFY_SUCCESS_OVERRIDE}"
+fi
 
 RCLONE_CONF="/etc/offsite-backup/rclone.conf"
 if [ ! -f "${RCLONE_CONF}" ] && [ -f "${HOME}/.config/rclone/rclone.conf" ]; then
@@ -118,13 +127,15 @@ if [ ! -f "${RCLONE_CONF}" ] && [ -f "${HOME}/.config/rclone/rclone.conf" ]; the
 fi
 
 # Find targets configuration (prefer read-only host-synced mount when present)
-TARGETS_FILE="/etc/offsite-backup/backup-targets.yaml"
-if [ -f "/mnt/offsite-sync/backup-targets.yaml" ]; then
-    TARGETS_FILE="/mnt/offsite-sync/backup-targets.yaml"
-elif [ ! -f "${TARGETS_FILE}" ] && [ -f "${REPO_ROOT}/config/instance/backup-targets.yaml" ]; then
-    TARGETS_FILE="${REPO_ROOT}/config/instance/backup-targets.yaml"
-elif [ ! -f "${TARGETS_FILE}" ] && [ -f "${REPO_ROOT}/config/backup-targets.example.yaml" ]; then
-    TARGETS_FILE="${REPO_ROOT}/config/backup-targets.example.yaml"
+TARGETS_FILE="${OFFSITE_TARGETS_FILE:-/etc/offsite-backup/backup-targets.yaml}"
+if [ -z "${OFFSITE_TARGETS_FILE:-}" ]; then
+    if [ -f "/mnt/offsite-sync/backup-targets.yaml" ]; then
+        TARGETS_FILE="/mnt/offsite-sync/backup-targets.yaml"
+    elif [ ! -f "${TARGETS_FILE}" ] && [ -f "${REPO_ROOT}/config/instance/backup-targets.yaml" ]; then
+        TARGETS_FILE="${REPO_ROOT}/config/instance/backup-targets.yaml"
+    elif [ ! -f "${TARGETS_FILE}" ] && [ -f "${REPO_ROOT}/config/backup-targets.example.yaml" ]; then
+        TARGETS_FILE="${REPO_ROOT}/config/backup-targets.example.yaml"
+    fi
 fi
 
 export RESTIC_PASSWORD
@@ -430,8 +441,10 @@ if [ "${FAIL_COUNT}" -gt 0 ]; then
     send_discord_embed "15158332" "❌ Offsite Backup Completed with Errors" "One or more backup targets encountered an issue during the scheduled offsite run." "${FIELDS_JSON}"
 elif [ "${QUOTA_COLOR}" = 15158332 ] || [ "${QUOTA_COLOR}" = 15105570 ]; then
     send_discord_embed "${QUOTA_COLOR}" "⚠️ Offsite Backup Completed - Quota Warning" "Backup completed successfully, but your remote storage quota is approaching capacity." "${FIELDS_JSON}"
-else
+elif [ "${OFFSITE_NOTIFY_ON_SUCCESS}" = "true" ]; then
     send_discord_embed "3066993" "✅ Offsite Backup Completed Successfully" "All configured targets were verified, encrypted, and streamed to offsite cloud storage as expected." "${FIELDS_JSON}"
+else
+    echo "[*] Success notification suppressed (OFFSITE_NOTIFY_ON_SUCCESS=${OFFSITE_NOTIFY_ON_SUCCESS}; consolidated in daily 06:00 SRE summary)."
 fi
 
 # Mark alert as successfully sent so emergency trap won't duplicate on exit

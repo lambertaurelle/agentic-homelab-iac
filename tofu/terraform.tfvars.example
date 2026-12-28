@@ -42,7 +42,7 @@ cloudflared_primary_memory           = 512
 cloudflared_primary_swap             = 256
 cloudflared_primary_disk_storage     = "local-lvm"
 cloudflared_primary_disk_size        = 8
-cloudflared_primary_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+cloudflared_primary_template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 
 # Networking
 cloudflared_primary_network_bridge = "vmbr0"
@@ -69,7 +69,7 @@ cloudflared_secondary_memory           = 512
 cloudflared_secondary_swap             = 256
 cloudflared_secondary_disk_storage     = "local-lvm"
 cloudflared_secondary_disk_size        = 8
-cloudflared_secondary_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+cloudflared_secondary_template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 
 # Networking
 cloudflared_secondary_network_bridge = "vmbr0"
@@ -96,7 +96,7 @@ adguard_primary_memory           = 1024
 adguard_primary_swap             = 512
 adguard_primary_disk_storage     = "local-lvm"
 adguard_primary_disk_size        = 10
-adguard_primary_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+adguard_primary_template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 
 # Networking
 adguard_primary_network_bridge = "vmbr0"
@@ -125,7 +125,7 @@ adguard_secondary_memory           = 1024
 adguard_secondary_swap             = 512
 adguard_secondary_disk_storage     = "local-lvm"
 adguard_secondary_disk_size        = 10
-adguard_secondary_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+adguard_secondary_template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 
 # Networking
 adguard_secondary_network_bridge = "vmbr0"
@@ -153,7 +153,7 @@ offsite_backup_memory           = 1024
 offsite_backup_swap             = 512
 offsite_backup_disk_storage     = "local-lvm"
 offsite_backup_disk_size        = 8
-offsite_backup_template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+offsite_backup_template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 
 # Networking
 offsite_backup_network_bridge = "vmbr0"

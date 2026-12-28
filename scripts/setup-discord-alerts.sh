@@ -18,6 +18,22 @@ fi
 
 NODE1_IP="${NODE1_IP:-10.0.0.10}"
 DISCORD_WEBHOOK_URL="${DISCORD_MONITORING_WEBHOOK_URL:-${DISCORD_WEBHOOK_URL:-}}"
+SEND_TEST_PING=true
+
+for arg in "$@"; do
+    case "${arg}" in
+        --no-test-ping) SEND_TEST_PING=false ;;
+        -h|--help)
+            echo "Usage: $0 [--no-test-ping]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: ${arg}" >&2
+            echo "Usage: $0 [--no-test-ping]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 echo "=============================================================================="
 echo "    Proxmox VE Discord Webhook Notification Setup                             "
@@ -29,13 +45,17 @@ if [ -z "${DISCORD_WEBHOOK_URL}" ]; then
     exit 0
 fi
 
-echo "[*] Testing Discord Webhook connectivity..."
-TEST_PAYLOAD='{"content": "🟢 **[Homelab Proxmox VE]** Discord Alert Notification Engine initialized successfully!"}'
-if ! curl -sfSL -X POST -H "Content-Type: application/json" -d "${TEST_PAYLOAD}" "${DISCORD_WEBHOOK_URL}" >/dev/null; then
-    echo "[-] Error: Failed to send test notification to Discord Webhook URL." >&2
-    exit 1
+if [ "${SEND_TEST_PING}" = true ]; then
+    echo "[*] Testing Discord Webhook connectivity..."
+    TEST_PAYLOAD='{"content": "🟢 **[Homelab Proxmox VE]** Discord Alert Notification Engine initialized successfully!"}'
+    if ! curl -sfSL -X POST -H "Content-Type: application/json" -d "${TEST_PAYLOAD}" "${DISCORD_WEBHOOK_URL}" >/dev/null; then
+        echo "[-] Error: Failed to send test notification to Discord Webhook URL." >&2
+        exit 1
+    fi
+    echo "[+] Discord Webhook test message sent successfully!"
+else
+    echo "[*] Skipping Discord test ping (--no-test-ping)."
 fi
-echo "[+] Discord Webhook test message sent successfully!"
 
 # Helper function to execute commands on master node (node-1)
 run_on_master() {
@@ -73,10 +93,26 @@ run_on_master "
             --comment 'Discord Webhook for Unified Homelab Alerts'
     fi
 
-    # Update default-matcher to route notifications to discord-alerts (mail-to-root disabled cleanly)
-    pvesh set /cluster/notifications/matchers/default-matcher \
-        --target discord-alerts \
-        --mode 'all'
+    # Create or update default-matcher to route warning/error/unknown notifications to discord-alerts
+    # (filters out routine info/notice reports such as vzdump [info] and pveupdate [info])
+    if pvesh get /cluster/notifications/matchers/default-matcher >/dev/null 2>&1; then
+        pvesh set /cluster/notifications/matchers/default-matcher \
+            --target discord-alerts \
+            --mode 'all' \
+            --match-severity warning \
+            --match-severity error \
+            --match-severity unknown \
+            --comment 'Route warning/error/unknown notifications to Discord'
+    else
+        pvesh create /cluster/notifications/matchers \
+            --name 'default-matcher' \
+            --target discord-alerts \
+            --mode 'all' \
+            --match-severity warning \
+            --match-severity error \
+            --match-severity unknown \
+            --comment 'Route warning/error/unknown notifications to Discord'
+    fi
 "
 
 echo "[+] Proxmox VE Discord Webhook endpoint successfully registered and active!"

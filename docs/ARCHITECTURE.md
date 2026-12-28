@@ -117,10 +117,11 @@ During host reboot or recovery, LXC containers start in strict dependency order:
 4. **Host Default**: Management Workspace (`CT 900`).
 
 ### 4. Morning SRE Proactive Agent & Event-Driven Observability
-- **Engine (`scripts/daily-sre-check.sh`)**: Runs daily at 06:00 AM inside Management Workspace (`mgmt-devops`, CT 900).
-- **Zero-Token Routine Probing**: Executes 9 deterministic local bash probes across the cluster (Quorum status, Disk/RAM utilization, VZDump backup completion at 03:00, Offsite pCloud backup completion at 03:45, systemd upgrade logs, Docker crashloop detection, AdGuard DNS resolution, OpenTofu state drift detection, and code-documentation synchronization).
-- **Green Heartbeat (100% RAS)**: If all probes report healthy, dispatches a rich green Discord embed (`✅ Homelab Morning SRE Check — 100% RAS`) consuming 0 LLM tokens.
+- **Engine (`scripts/daily-sre-check.sh`)**: Runs daily at 06:00 AM inside Management Workspace (`mgmt-devops`, CT 900; supports `--dry-run` for local verification).
+- **Zero-Token Routine Probing**: Executes deterministic local bash probes across the cluster (Quorum status, Disk/RAM utilization, VZDump backup completion at 03:00, Offsite pCloud backup completion at 03:45, systemd upgrade logs, Docker crashloop detection, AdGuard DNS resolution, OpenTofu state drift detection, code-documentation synchronization, and nocturnal security scan status in `/var/log/homelab-security-scan.json`).
+- **Consolidated Daily Green Summary (100% RAS)**: If all probes report healthy, dispatches a single consolidated green Discord embed (`✅ Homelab Daily Consolidated Summary — All Checks Passed`) consuming 0 LLM tokens, while upstream Proxmox `default-matcher` (`warning,error,unknown`), `run-offsite-backup.sh` (`OFFSITE_NOTIFY_ON_SUCCESS=false`), and `scan-security.sh --discord-on-fail` remain quiet on routine success.
 - **Autonomous Incident Remediation Loop**: If any anomaly is detected, automatically triggers `agy --mode plan --model gemini-pro-orchestrator-neon` (or `${ANTIGRAVITY_MODEL}`) to spawn a dedicated, isolated Antigravity incident conversation that publishes a commentable `implementation_plan.md` UI artifact (via Gate 1 `exit_plan_mode` publication-only handoff) and notifies the operator via a red Discord alert containing the incident ID.
+- **Remote Control Web UI Promotion**: Automated Phase 1 `agy --mode plan` incident and doc-drift sessions are promoted into the Remote Control Web UI in real time via `scripts/promote-agy-conversation.sh` (`UpdateConversationAnnotations` local Connect RPC setting `title` and `interactivelyResumed: true` with CSRF header passed over stdin via `curl -H @-`, post-RPC verification of `title` via `GetConversation` and `interactively_resumed:true` on disk, and atomic `.pbtxt` fallback) without restarting the `antigravity-cli-daemon` service.
 - Provides lightweight, event-driven deterministic observability with zero idle polling overhead.
 
 
@@ -169,5 +170,5 @@ The architecture includes a declarative, ephemeral offsite cloud backup pipeline
 1. **Zero-Knowledge Client-Side Encryption**: AES-256 encryption via Restic occurs entirely in memory before chunks leave the hypervisor; cloud providers never receive plaintext.
 2. **Provider-Agnostic Backend**: Leverages Rclone as a local REST translation bridge, supporting pCloud, Backblaze B2, AWS S3, Google Drive, and generic WebDAV/SFTP endpoints.
 3. **Content-Defined Chunking (CDC)**: In-memory differential deduplication minimizes bandwidth and upload times, transmitting only changed byte blocks.
-4. **Ephemeral Lifecycle**: CT 602 boots via host cron, executes streaming backups of all enabled targets, audits cloud storage quota via `rclone about`, dispatches rich Discord embeds, and automatically issues `poweroff`.
+4. **Ephemeral Lifecycle**: CT 602 boots via host cron, executes streaming backups of all enabled targets, audits cloud storage quota via `rclone about`, dispatches Discord embeds on failure or quota warning (`>= 85%`) (quiet on routine success unless `--notify-success` / `OFFSITE_NOTIFY_ON_SUCCESS=true`), and automatically issues `poweroff`.
 5. **Declarative Target Management**: Targets are configured declaratively in `config/backup-targets.yaml` (with instance overlays taking precedence) and managed via the `manage-backup-targets.sh` CLI.

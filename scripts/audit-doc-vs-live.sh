@@ -12,7 +12,7 @@
 #   2. Zero LLM tokens consumed when 100% in sync (unless --notify-ok is passed).
 #   3. If any drift/gap is detected (unless --dry-run):
 #      - Creates a persistent, interactive Antigravity Phase 1 session via `agy`
-#      - Restarts `antigravity-cli-daemon.service` so Web UI shows it immediately
+#      - Promotes the session into Remote Control Web UI via `promote-agy-conversation.sh`
 #      - Sends a red Discord embed with the gaps + Conversation ID
 # ==============================================================================
 set -euo pipefail
@@ -492,9 +492,9 @@ if [ -x "${AGY_BIN}" ]; then
         if [ -f "${PLAN_SRC}" ]; then
             cp -f "${PLAN_SRC}" "${REPO_ROOT}/doc_drift_plan.md"
         fi
-        UID_VAL=$(id -u)
-        export XDG_RUNTIME_DIR="/run/user/${UID_VAL}"
-        systemctl --user restart antigravity-cli-daemon.service 2>/dev/null || true
+        if ! "${REPO_ROOT}/scripts/promote-agy-conversation.sh" "${CONV_ID}" "Doc-Drift Remediation Plan ($(date +'%Y-%m-%d'))"; then
+            echo "[-] [doc-audit] [WARNING] Failed to promote conversation ${CONV_ID} into Remote Control Web UI." >&2
+        fi
     else
         CONV_ID="session-pending"
     fi

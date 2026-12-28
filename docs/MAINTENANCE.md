@@ -38,13 +38,13 @@ gantt
 | Schedule | Target / Scope | Script / Tool | Description & Guards | Log Location |
 | :--- | :--- | :--- | :--- | :--- |
 | **Daily 03:00 AM** | Active LXC Containers | `/etc/pve/vzdump.cron` | Daily uncompressed (`.tar`, `--compress 0`) VZDump snapshot backups to backup storage (`syno-backup`) for optimal Restic CDC deduplication. Retention: 3 daily, 2 weekly. | `/var/log/vzdump/` |
-| **Daily 03:45 AM** | VZDump & Stateful Datasets | `scripts/setup-offsite-backup-schedule.sh` | Automated differential offsite cloud backup (pCloud, S3, B2 via Restic/Rclone in CT 602). Prunes retention (3 daily, 2 weekly), audits remote quota, and sends unified Discord embed alert. | `CT 602 journald` |
+| **Daily 03:45 AM** | VZDump & Stateful Datasets | `scripts/setup-offsite-backup-schedule.sh` | Automated differential offsite cloud backup (pCloud, S3, B2 via Restic/Rclone in CT 602). Prunes retention (3 daily, 2 weekly), audits remote quota, and sends Discord alerts on failure/quota warning (`--quiet-on-success` default; success consolidated at `06:00`). | `CT 602 journald` |
 | **Daily 04:30 / 04:45 / 05:00 AM** | `node-1` (04:30), `node-2` (04:45) & optional `node-3` (05:00) | `scripts/update-cluster-stack.sh` | OS dist-upgrade across hypervisors and LXC containers, native app updates, CT 602 sync, Docker Compose pull/restart/prune. | `/var/log/homelab-updates.log` |
 | **Sunday 05:15 AM** | Utility Node (`node-1`) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Utility Node. Requires all active peer nodes (`node-2`, optional `node-3`), cluster quorum, and Secondary DNS (`10.0.0.202`). | `/var/log/homelab-reboot.log` |
 | **Monday 05:15 AM** | Compute Node (`node-2`) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Compute Node. Requires all active peer nodes (`node-1`, optional `node-3`), cluster quorum, and Primary DNS (`10.0.0.201`). | `/var/log/homelab-reboot.log` |
 | **Tuesday 05:15 AM** | Edge Node (`node-3`, optional) | `scripts/scheduled-reboot.sh` | Weekly rolling reboot of Edge Node (installed when `NODE3_IP` is set). Requires `node-1`, `node-2`, cluster quorum, and at least one AdGuard DNS (`10.0.0.201` or `10.0.0.202`). | `/var/log/homelab-reboot.log` |
-| **Daily 05:45 AM** | Hypervisors & Management Workspace | `scripts/scan-security.sh` | Daily automated DevSecOps scan (ShellCheck, Tofu fmt/validate, pre-commit, Checkov), unified Discord notification, and markdown audit reports. | `/var/log/homelab-security-audit.log` |
-| **Daily 06:00 AM** | Management Workspace (CT 900) & Cluster | `scripts/daily-sre-check.sh` | Morning SRE Proactive Health Check (Quorum, Storage/RAM, Backups, Updates, Docker stacks, DNS HA, OpenTofu drift, doc sync + optional `scripts/instance/daily-sre-instance-probes.sh` hook). Dispatches Discord green embed or triggers Antigravity incident session. | `/var/log/daily-sre-check.log` |
+| **Daily 05:45 AM** | Hypervisors & Management Workspace | `scripts/scan-security.sh` | Daily automated DevSecOps scan (`--discord-on-fail --report`: ShellCheck, Tofu fmt/validate, pre-commit, Checkov), persisting `/var/log/homelab-security-scan.json`, alerting Discord only on failure, and archiving audit reports. | `/var/log/homelab-security-audit.log` |
+| **Daily 06:00 AM** | Management Workspace (CT 900) & Cluster | `scripts/daily-sre-check.sh` | Morning SRE Proactive Health Check (Quorum, Storage/RAM, Backups, Updates, Docker stacks, DNS HA, OpenTofu drift, doc sync, nocturnal security scan status + optional `scripts/instance/daily-sre-instance-probes.sh` hook). Dispatches consolidated daily green summary (or supports `--dry-run`) / triggers Antigravity incident session on anomalies. | `/var/log/daily-sre-check.log` |
 | **Daily 06:20 AM** | Docs vs Live Cluster / HAOS / Restic | `scripts/audit-doc-vs-live.sh` | Deterministic read-only drift audit comparing live LXC/VZDump/Restic/HAOS backup mount & Restore docs against reality. Spawns interactive Antigravity session + Discord alert only on divergence. | `/var/log/doc-vs-live-audit.log` |
 | **Weekly (Instance Hook)** | Optional Instance Cron (`scripts/instance/setup-instance-cron.sh`) | `scripts/setup-maintenance-cron.sh` | Automatically invokes `scripts/instance/setup-instance-cron.sh` when present to install private instance schedules (e.g., weekly obsolescence/CVE audit) and logrotate policies. | `/var/log/weekly-homelab-audit.log` |
 | **Every 5 Minutes** | Primary AdGuard (CT 501) | `adguardhome-sync.service` | Bi-directional replication of DNS rules, rewrites, and static DHCP leases from CT 501 to CT 502. | `journalctl -u adguardhome-sync` |
@@ -158,7 +158,7 @@ If crontabs ever need to be restored or re-synchronized across nodes:
 ```
 
 This synchronizes all scripts and configurations to `/root/homelab-iac/` on all configured cluster nodes, sets executable permissions, and installs the crontabs:
-- `node-1` (Utility Node): `30 4 * * * update-cluster-stack.sh --node node-1`, `15 5 * * 0 scheduled-reboot.sh`, & `45 5 * * * scan-security.sh --discord --report`
+- `node-1` (Utility Node): `30 4 * * * update-cluster-stack.sh --node node-1`, `15 5 * * 0 scheduled-reboot.sh`, & `45 5 * * * scan-security.sh --discord-on-fail --report`
 - `node-2` (Compute Node): `45 4 * * * update-cluster-stack.sh --node node-2` & `15 5 * * 1 scheduled-reboot.sh`
 - `node-3` (Edge Node, when `NODE3_IP` is set): `0 5 * * * update-cluster-stack.sh --node node-3` & `15 5 * * 2 scheduled-reboot.sh`
 - `CT 900` (`mgmt-devops`): `0 6 * * * daily-sre-check.sh` & `20 6 * * * audit-doc-vs-live.sh`
@@ -300,7 +300,7 @@ resource "proxmox_virtual_environment_container" "example" {
 
   operating_system {
     # Debian 12 (Bookworm) or Debian 13 (Trixie) standard template
-    template_file_id = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+    template_file_id = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
     type             = "debian"
   }
 
@@ -358,7 +358,8 @@ resource "proxmox_virtual_environment_container" "example" {
 
 2. **Daily 03:45 AM Host Cron**:
    - Installed via `scripts/setup-offsite-backup-schedule.sh` onto `node-1` at `/etc/cron.d/homelab-offsite-backup`.
-   - Starts CT 602, runs `run-offsite-backup --ephemeral`, prunes snapshots (`keep-daily 3, keep-weekly 2`), audits remote quota, dispatches Discord embed alert, and cleanly shuts down.
+   - Starts CT 602, runs `run-offsite-backup --ephemeral`, prunes snapshots (`keep-daily 3, keep-weekly 2`), audits remote quota, dispatches Discord embed alerts on failure or quota warning (`>= 85%`) while keeping routine success quiet (`OFFSITE_NOTIFY_ON_SUCCESS=false` / `--quiet-on-success`, override via `--notify-success`), and cleanly shuts down.
+   - Cluster-level Proxmox notifications are configured via `scripts/setup-discord-alerts.sh [--no-test-ping]` with `default-matcher` filtered to `warning,error,unknown` severities (suppressing routine `info`/`notice` chatter).
 
 3. **Triggering On-Demand Backups**:
    ```bash

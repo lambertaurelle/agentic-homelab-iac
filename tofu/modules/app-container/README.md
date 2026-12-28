@@ -62,7 +62,7 @@ module "my_app_container" {
 | `swap` | `number` | `512` | Swap space (MB). |
 | `disk_storage` | `string` | `"local-lvm"` | Target storage pool. |
 | `disk_size` | `number` | `20` | Root disk size (GB). |
-| `template_file_id` | `string` | `"local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"` | OS template. |
+| `template_file_id` | `string` | `"local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"` | OS template. |
 | `network_bridge` | `string` | `"vmbr0"` | Host virtual bridge. |
 | `mac_address` | `string` | *required* | Deterministic MAC address. |
 | `ipv4_address` | `string` | `"dhcp"` | IPv4 address or "dhcp". |

@@ -99,7 +99,7 @@ variable "disk_size" {
 variable "template_file_id" {
   description = "OS template file identifier on the Proxmox storage"
   type        = string
-  default     = "local:vztmpl/debian-12-standard_12.12-1_amd64.tar.zst"
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
 }
 
 variable "os_type" {

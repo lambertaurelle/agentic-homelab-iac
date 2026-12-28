@@ -16,15 +16,15 @@ BRIDGE="vmbr0"
 IP_CONFIG="ip=dhcp"       # Or set static: "ip=10.0.0.56/24,gw=10.0.0.1"
 
 # ==============================================================================
-# 1. Ensure Debian 12 Template Exists
+# 1. Ensure Debian 13 Template Exists
 # ==============================================================================
 echo "[*] Updating Proxmox appliance template index..."
 pveam update > /dev/null
 
-TEMPLATE_NAME=$(pveam available -section system | awk '/debian-12-standard/ {print $2}' | sort -V | tail -n 1)
+TEMPLATE_NAME=$(pveam available -section system | awk '/debian-13-standard/ {print $2}' | sort -V | tail -n 1)
 
 if [ -z "$TEMPLATE_NAME" ]; then
-    echo "[-] Error: Could not find Debian 12 standard template in pveam catalog."
+    echo "[-] Error: Could not find Debian 13 standard template in pveam catalog."
     exit 1
 fi
 
