@@ -534,20 +534,16 @@ if [ -x "${AGY_BIN}" ]; then
         log_warn "Impossible d'extraire le Conversation ID Antigravity. Sortie CLI : ${CLI_JSON_OUTPUT:0:200}"
     else
         log_ok "Session Antigravity créée avec succès. Conversation ID: ${CONV_ID}"
-        # Set human-readable title and ensure project_id in conversation_summaries.db
+        # Promote headless session into Remote Control Web UI with human-readable title
         TODAY_DATE="$(date +'%Y-%m-%d')"
-        sqlite3 /root/.gemini/antigravity-cli/conversation_summaries.db \
-            "UPDATE conversation_summaries SET title = 'Morning SRE Remediation Plan (${TODAY_DATE})', project_id = '${AGY_PROJECT_ID}' WHERE conversation_id = '${CONV_ID}' AND (title IS NULL OR title = '');" 2>/dev/null || true
+        if ! "${REPO_ROOT}/scripts/promote-agy-conversation.sh" "${CONV_ID}" "Morning SRE Remediation Plan (${TODAY_DATE})"; then
+            log_warn "Échec de promotion de la session Antigravity ${CONV_ID} vers Remote Control Web UI."
+        fi
         # Expose implementation_plan.md at repository root for instant access
         PLAN_SRC="/root/.gemini/antigravity-cli/brain/${CONV_ID}/implementation_plan.md"
         if [ -f "${PLAN_SRC}" ]; then
             cp -f "${PLAN_SRC}" "${REPO_ROOT}/morning_sre_plan.md"
         fi
-
-        # Re-synchronise le démon Antigravity Remote Control depuis cron (system.slice) pour exposer instantanément la session dans l'UI Web
-        UID_VAL=$(id -u)
-        export XDG_RUNTIME_DIR="/run/user/${UID_VAL}"
-        systemctl --user restart antigravity-cli-daemon.service 2>/dev/null || true
     fi
 else
     log_err "Binaire agy introuvable à ${AGY_BIN}."
